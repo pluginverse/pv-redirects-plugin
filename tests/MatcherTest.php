@@ -135,10 +135,14 @@ final class MatcherTest extends TestCase {
 
 	public static function appendQueryProvider(): array {
 		return [
-			'question mark form'      => [ '/new/', 'a=1', '/new/?a=1' ],
-			'ampersand form'          => [ '/new/?x=2', 'a=1', '/new/?x=2&a=1' ],
-			'empty query is a no-op'  => [ '/new/', '', '/new/' ],
-			'schemed destination'     => [ 'https://e.x/p', 'a=1&b=2', 'https://e.x/p?a=1&b=2' ],
+			'question mark form'        => [ '/new/', 'a=1', '/new/?a=1' ],
+			'ampersand form'            => [ '/new/?x=2', 'a=1', '/new/?x=2&a=1' ],
+			'empty query is a no-op'    => [ '/new/', '', '/new/' ],
+			'schemed destination'       => [ 'https://e.x/p', 'a=1&b=2', 'https://e.x/p?a=1&b=2' ],
+			'query before fragment'     => [ '/create-site/#contact', 'gclid=x', '/create-site/?gclid=x#contact' ],
+			'merge before fragment'     => [ '/create-site/?utm=1#contact', 'gclid=x', '/create-site/?utm=1&gclid=x#contact' ],
+			'schemed before fragment'   => [ 'https://e.x/create-site/#contact', 'gclid=x', 'https://e.x/create-site/?gclid=x#contact' ],
+			'fragment question ignored' => [ 'https://e.x/p#contact?x', 'gclid=x', 'https://e.x/p?gclid=x#contact?x' ],
 		];
 	}
 

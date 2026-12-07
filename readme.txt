@@ -3,7 +3,7 @@ Tags: redirects, redirect, wildcard, migration, seo
 Requires at least: 6.4
 Tested up to: 7.1
 Requires PHP: 8.2
-Stable tag: 1.1.1
+Stable tag: 1.1.2
 License: GPL-3.0-or-later
 License URI: https://www.gnu.org/licenses/gpl-3.0.html
 
@@ -49,6 +49,11 @@ Yes. Use the Redirect panel in the editor for a public post type. By default, ma
 4. Redirect settings.
 
 == Changelog ==
+
+= 1.1.2 =
+Fixed:
+
+* Keep a preserved incoming query string ahead of a destination fragment, so a visit to `/create-site/?gclid=x` still sends `gclid` when the target ends in `#contact`.
 
 = 1.1.1 =
 Added:

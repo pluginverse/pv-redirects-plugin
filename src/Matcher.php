@@ -179,14 +179,22 @@ final class Matcher {
 
 	/**
 	 * Append an incoming query string to a destination: '?' when the destination has none,
-	 * '&' when it already carries one (the plan's preserve_qs rule; callers decide whether
-	 * to preserve at all).
+	 * '&' when it already carries one. The query is inserted before a '#' fragment so
+	 * tracking parameters stay in the query string (callers decide whether to preserve at all).
 	 */
 	public static function appendQuery( string $destination, string $query_string ): string {
 		if ( $query_string === '' ) {
 			return $destination;
 		}
 
-		return $destination.( str_contains( $destination, '?' ) ? '&' : '?' ).$query_string;
+		$fragment    = '';
+		$fragment_at = strpos( $destination, '#' );
+
+		if ( $fragment_at !== false ) {
+			$fragment    = substr( $destination, $fragment_at );
+			$destination = substr( $destination, 0, $fragment_at );
+		}
+
+		return $destination.( str_contains( $destination, '?' ) ? '&' : '?' ).$query_string.$fragment;
 	}
 }

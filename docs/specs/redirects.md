@@ -47,7 +47,8 @@ redirect manager — CLI-first, no jQuery, wildcard-capable.
   `**` is supported only in trailing position.
 - Destinations: absolute URLs pass through, `/path` gets the home prefix, numeric values become
   `home/?p=N`, anything else is relative to home. Incoming query string is preserved
-  (`preserve_qs`): appended with `?` or merged with `&`.
+  (`preserve_qs`): appended with `?` or merged with `&`, before any `#` fragment, so the
+  visitor's query stays in the query string.
 - Execution fires `pv/redirects/redirect`, then the `pv/redirects/destination` filter, then
   `wp_redirect()` with the rule's status and exits.
 - `redirect_canonical` guard returns our destination when the map matches, so core
