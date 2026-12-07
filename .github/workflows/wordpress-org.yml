@@ -30,5 +30,7 @@ jobs:
           mkdir -p dist
           gh release download "$RELEASE_TAG" --pattern pv-redirects.zip --dir dist
           python3 scripts/package.py --tag "$RELEASE_TAG" --verify dist/pv-redirects.zip
+      - name: Install Subversion
+        run: sudo apt-get update && sudo apt-get install -y subversion
       - name: Publish exact archive and tagged artwork
         run: bash scripts/deploy-wordpress-org.sh
