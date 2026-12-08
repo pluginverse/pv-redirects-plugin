@@ -6,9 +6,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [1.2.0] - 2026-12-08
+
 ### Added
 
-- Show existing page- and post-attached redirects (active and inactive) alongside standalone redirects on the PV Redirects admin screen, with source filter tabs (`All`, `Standalone`, `Pages & Posts`) and REST endpoints to edit or remove them without deleting the underlying content; creating new redirects remains standalone-only ([ADR-0011](docs/decisions/0011-admin-post-redirect-management.md)).
+- Show existing page- and post-attached redirects (active and inactive) alongside standalone redirects on the PV Redirects admin screen, with source filter tabs (`All`, `Standalone`, `Pages & Posts`) and REST endpoints to edit or remove them without deleting the underlying content; creating new redirects remains standalone-only.
 
 ### Changed
 

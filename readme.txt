@@ -3,7 +3,7 @@ Tags: redirects, redirect, wildcard, migration, seo
 Requires at least: 6.4
 Tested up to: 7.1
 Requires PHP: 8.2
-Stable tag: 1.1.2
+Stable tag: 1.2.0
 License: GPL-3.0-or-later
 License URI: https://www.gnu.org/licenses/gpl-3.0.html
 
@@ -49,6 +49,15 @@ Yes. Use the Redirect panel in the editor for a public post type. By default, ma
 4. Redirect settings.
 
 == Changelog ==
+
+= 1.2.0 =
+Added:
+
+* Show existing page- and post-attached redirects (active and inactive) alongside standalone redirects on the PV Redirects admin screen, with source filter tabs (`All`, `Standalone`, `Pages & Posts`) and REST endpoints to edit or remove them without deleting the underlying content; creating new redirects remains standalone-only.
+
+Changed:
+
+* Remove the WP-CLI reference from the empty-state message on the PV Redirects admin screen and label standalone rules as `Standalone` instead of `Option`.
 
 = 1.1.2 =
 Fixed:
