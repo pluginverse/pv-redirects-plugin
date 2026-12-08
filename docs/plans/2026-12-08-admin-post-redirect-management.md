@@ -1,7 +1,7 @@
 ---
 title: "Plan: manage page and post redirects in PV admin"
 description: "List, edit, and delete existing page/post-attached redirects on the PV Redirects admin page, keep creation standalone-only, and remove WP-CLI copy from the empty state."
-status: in-progress
+status: done
 date: 2026-12-08
 size: bounded
 specs: ["redirects"]

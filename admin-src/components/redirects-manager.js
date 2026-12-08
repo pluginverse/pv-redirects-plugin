@@ -1,21 +1,45 @@
 /**
- * The redirects table: a paged list from GET /redirects, add/edit via the form modal,
- * and a two-step inline delete confirmation (no window.confirm).
+ * The redirects table: a unified paged list from GET /redirect-entries covering both
+ * standalone redirect rules and legacy redirects attached to pages or posts, with source
+ * tabs, modal editing, standalone-only creation, and two-step inline delete confirmation.
  */
 
-import { Button, Notice, Spinner } from '@wordpress/components';
-import { useCallback, useEffect, useState } from '@wordpress/element';
+import { Button, Notice, Spinner, TabPanel } from '@wordpress/components';
+import { useCallback, useEffect, useRef, useState } from '@wordpress/element';
 import { __, sprintf } from '@wordpress/i18n';
 import {
 	createRedirect,
+	deletePostRedirect,
 	deleteRedirect,
-	listRedirects,
+	listRedirectEntries,
+	updatePostRedirect,
 	updateRedirect,
 } from '../api';
 import { statusLabel } from '../status-options';
+import PostRedirectFormModal from './post-redirect-form-modal';
 import RedirectFormModal from './redirect-form-modal';
 
-const EMPTY_ROW = { request: '', to: '', status: 301 };
+const EMPTY_STANDALONE_ROW = { request: '', to: '', status: 301 };
+
+function rowKey( row ) {
+	return row.source === 'post'
+		? `post:${ row.post_id }`
+		: `standalone:${ row.request }`;
+}
+
+function postDisplayTitle( row ) {
+	const title = ( row.post_title ?? '' ).trim();
+
+	if ( title !== '' ) {
+		return title;
+	}
+
+	return sprintf(
+		/* translators: %d: WordPress post ID. */
+		__( '(no title) #%d', 'pv-redirects' ),
+		row.post_id
+	);
+}
 
 /**
  * Destination cell content: absolute URLs and site paths become links (site paths
@@ -43,34 +67,95 @@ function Destination( { to } ) {
 	);
 }
 
+/**
+ * Source cell content: "Standalone" for option-stored rules, or `<Post Type>: <Title>`
+ * (linked to the WordPress editor when available) plus inactive/unpublished status labels
+ * for redirects attached to pages or posts.
+ *
+ * @param {Object} props
+ * @param {Object} props.row Redirect entry row.
+ */
+function SourceCell( { row } ) {
+	if ( row.source !== 'post' ) {
+		return __( 'Standalone', 'pv-redirects' );
+	}
+
+	const title = postDisplayTitle( row );
+	const typeLabel = row.post_type_label || row.post_type || '';
+	const notes = [];
+
+	if ( ! row.active ) {
+		notes.push( __( 'Inactive', 'pv-redirects' ) );
+	}
+
+	if (
+		row.post_status &&
+		row.post_status !== 'publish' &&
+		row.post_status !== 'inherit'
+	) {
+		notes.push( row.post_status_label || row.post_status );
+	}
+
+	return (
+		<>
+			{ typeLabel !== '' && `${ typeLabel }: ` }
+			{ row.edit_url ? (
+				<a href={ row.edit_url } target="_blank" rel="noreferrer">
+					{ title }
+				</a>
+			) : (
+				title
+			) }
+			{ notes.length > 0 && ` (${ notes.join( ', ' ) })` }
+		</>
+	);
+}
+
 export default function RedirectsManager( { pushNotice } ) {
+	const [ activeSource, setActiveSource ] = useState( 'all' );
 	const [ rows, setRows ] = useState( [] );
 	const [ total, setTotal ] = useState( 0 );
+	const [ counts, setCounts ] = useState( {
+		all: 0,
+		standalone: 0,
+		post: 0,
+	} );
+	const [ hasLoaded, setHasLoaded ] = useState( false );
 	const [ page, setPage ] = useState( 1 );
 	const [ totalPages, setTotalPages ] = useState( 1 );
 	const [ isLoading, setIsLoading ] = useState( true );
 	const [ loadError, setLoadError ] = useState( '' );
-	const [ modalRow, setModalRow ] = useState( null );
-	const [ confirmingDelete, setConfirmingDelete ] = useState( '' );
-	const [ deletingRequest, setDeletingRequest ] = useState( '' );
+	const [ standaloneModalRow, setStandaloneModalRow ] = useState( null );
+	const [ postModalRow, setPostModalRow ] = useState( null );
+	const [ confirmingDeleteKey, setConfirmingDeleteKey ] = useState( '' );
+	const [ deletingKey, setDeletingKey ] = useState( '' );
+	const loadId = useRef( 0 );
 
-	const load = useCallback( async ( targetPage ) => {
+	const load = useCallback( async ( targetSource, targetPage ) => {
+		const requestId = loadId.current + 1;
+		loadId.current = requestId;
+
 		setIsLoading( true );
 		setLoadError( '' );
 
 		try {
-			const data = await listRedirects( targetPage );
-			const loaded = Object.entries( data.redirects ?? {} ).map(
-				( [ requestPath, row ] ) => ( {
-					request: requestPath,
-					to: row.to,
-					status: row.status,
-				} )
-			);
+			const data = await listRedirectEntries( targetSource, targetPage );
+
+			if ( loadId.current !== requestId ) {
+				return;
+			}
+
+			const loaded = Array.isArray( data.entries ) ? data.entries : [];
 			const returnedTotal = data.total ?? loaded.length;
 
 			setRows( loaded );
 			setTotal( returnedTotal );
+			setCounts( {
+				all: data.counts?.all ?? returnedTotal,
+				standalone: data.counts?.standalone ?? 0,
+				post: data.counts?.post ?? 0,
+			} );
+			setHasLoaded( true );
 			setPage( data.page ?? targetPage );
 			setTotalPages(
 				Math.max(
@@ -79,19 +164,38 @@ export default function RedirectsManager( { pushNotice } ) {
 				)
 			);
 		} catch ( error ) {
+			if ( loadId.current !== requestId ) {
+				return;
+			}
+
 			setLoadError( error.message );
 		} finally {
-			setIsLoading( false );
+			if ( loadId.current === requestId ) {
+				setIsLoading( false );
+			}
 		}
 	}, [] );
 
 	useEffect( () => {
-		load( 1 );
+		load( 'all', 1 );
 	}, [ load ] );
 
+	function handleTabSelect( tabName ) {
+		if ( tabName === activeSource ) {
+			return;
+		}
+
+		setActiveSource( tabName );
+		setRows( [] );
+		setPage( 1 );
+		setConfirmingDeleteKey( '' );
+		load( tabName, 1 );
+	}
+
 	/**
-	 * Save the modal form. Editing with a changed request path is a rename: re-create
-	 * under the new key first, then remove the old one, so a rule always exists.
+	 * Save the standalone redirect modal form. Editing with a changed request path is a
+	 * rename: re-create under the new key first, then remove the old one, so a rule
+	 * always exists.
 	 *
 	 * @param {Object}  row                Row from the form.
 	 * @param {string}  row.request        Request path.
@@ -99,8 +203,13 @@ export default function RedirectsManager( { pushNotice } ) {
 	 * @param {number}  row.status         HTTP status.
 	 * @param {boolean} row.rejectExisting Reject matching existing keys.
 	 */
-	async function handleSave( { request, to, status, rejectExisting } ) {
-		const original = modalRow;
+	async function handleStandaloneSave( {
+		request,
+		to,
+		status,
+		rejectExisting,
+	} ) {
+		const original = standaloneModalRow;
 
 		if ( original !== null && original.request !== '' ) {
 			if ( request !== original.request ) {
@@ -120,41 +229,132 @@ export default function RedirectsManager( { pushNotice } ) {
 		} else {
 			await createRedirect( request, to, status, rejectExisting );
 
-			const addedMessage = sprintf(
-				/* translators: %s: request path. */
-				__( 'Redirect for %s added.', 'pv-redirects' ),
-				request
-			);
+			const addedMessage =
+				activeSource === 'post'
+					? sprintf(
+							/* translators: %s: request path. */
+							__(
+								'Standalone redirect for %s added. Switch to All or Standalone to view it.',
+								'pv-redirects'
+							),
+							request
+						)
+					: sprintf(
+							/* translators: %s: request path. */
+							__( 'Redirect for %s added.', 'pv-redirects' ),
+							request
+						);
 
 			pushNotice( 'success', addedMessage );
 		}
 
-		setModalRow( null );
-		await load( page );
+		setStandaloneModalRow( null );
+		await load( activeSource, page );
 	}
 
-	async function handleDelete( requestPath ) {
-		setDeletingRequest( requestPath );
+	/**
+	 * Save changes to an existing page/post-attached redirect.
+	 *
+	 * @param {Object}  values        Updated values.
+	 * @param {string}  values.to     Destination.
+	 * @param {number}  values.status HTTP status.
+	 * @param {boolean} values.active Active flag.
+	 */
+	async function handlePostSave( { to, status, active } ) {
+		const target = postModalRow;
+
+		if ( target === null ) {
+			return;
+		}
+
+		await updatePostRedirect( target.post_id, to, status, active );
+
+		const savedMessage = sprintf(
+			/* translators: %s: page or post title. */
+			__( 'Redirect for "%s" saved.', 'pv-redirects' ),
+			postDisplayTitle( target )
+		);
+
+		pushNotice( 'success', savedMessage );
+		setPostModalRow( null );
+		await load( activeSource, page );
+	}
+
+	async function handleDelete( row ) {
+		const key = rowKey( row );
+		setDeletingKey( key );
 
 		try {
-			await deleteRedirect( requestPath );
+			if ( row.source === 'post' ) {
+				await deletePostRedirect( row.post_id );
 
-			const deletedMessage = sprintf(
-				/* translators: %s: request path. */
-				__( 'Redirect for %s deleted.', 'pv-redirects' ),
-				requestPath
-			);
+				const removedMessage = sprintf(
+					/* translators: %s: page or post title. */
+					__(
+						'Redirect removed from "%s". The content itself was not deleted.',
+						'pv-redirects'
+					),
+					postDisplayTitle( row )
+				);
 
-			pushNotice( 'success', deletedMessage );
-			setConfirmingDelete( '' );
+				pushNotice( 'success', removedMessage );
+			} else {
+				await deleteRedirect( row.request );
+
+				const deletedMessage = sprintf(
+					/* translators: %s: request path. */
+					__( 'Redirect for %s deleted.', 'pv-redirects' ),
+					row.request
+				);
+
+				pushNotice( 'success', deletedMessage );
+			}
+
+			setConfirmingDeleteKey( '' );
 			// The last row of a page beyond the first leaves an empty page; step back.
-			await load( rows.length === 1 && page > 1 ? page - 1 : page );
+			await load(
+				activeSource,
+				rows.length === 1 && page > 1 ? page - 1 : page
+			);
 		} catch ( error ) {
 			pushNotice( 'error', error.message );
 		} finally {
-			setDeletingRequest( '' );
+			setDeletingKey( '' );
 		}
 	}
+
+	const tabs = [
+		{
+			name: 'all',
+			title: hasLoaded
+				? sprintf(
+						/* translators: %d: total number of redirects. */
+						__( 'All (%d)', 'pv-redirects' ),
+						counts.all
+					)
+				: __( 'All', 'pv-redirects' ),
+		},
+		{
+			name: 'standalone',
+			title: hasLoaded
+				? sprintf(
+						/* translators: %d: number of standalone redirects. */
+						__( 'Standalone (%d)', 'pv-redirects' ),
+						counts.standalone
+					)
+				: __( 'Standalone', 'pv-redirects' ),
+		},
+		{
+			name: 'post',
+			title: hasLoaded
+				? sprintf(
+						/* translators: %d: number of redirects attached to pages or posts. */
+						__( 'Pages & Posts (%d)', 'pv-redirects' ),
+						counts.post
+					)
+				: __( 'Pages & Posts', 'pv-redirects' ),
+		},
+	];
 
 	const pageLabel = sprintf(
 		/* translators: 1: current page, 2: total pages, 3: total redirects. */
@@ -170,168 +370,279 @@ export default function RedirectsManager( { pushNotice } ) {
 		loadError
 	);
 
+	function emptyMessage( tabName ) {
+		if ( tabName === 'post' ) {
+			return __(
+				'No redirects are attached to pages or posts.',
+				'pv-redirects'
+			);
+		}
+
+		if ( tabName === 'standalone' ) {
+			return __(
+				'No standalone redirects yet. Add one above.',
+				'pv-redirects'
+			);
+		}
+
+		return __( 'No redirects yet. Add one above.', 'pv-redirects' );
+	}
+
 	return (
 		<>
 			<h2>{ __( 'Redirects', 'pv-redirects' ) }</h2>
 			<p>
 				<Button
 					variant="primary"
-					onClick={ () => setModalRow( EMPTY_ROW ) }
+					onClick={ () =>
+						setStandaloneModalRow( EMPTY_STANDALONE_ROW )
+					}
 				>
 					{ __( 'Add Redirect', 'pv-redirects' ) }
 				</Button>
 			</p>
-			{ loadError !== '' && (
-				<Notice
-					status="error"
-					isDismissible={ false }
-					actions={ [
-						{
-							label: __( 'Retry', 'pv-redirects' ),
-							onClick: () => load( page ),
-						},
-					] }
-				>
-					{ loadErrorMessage }
-				</Notice>
-			) }
-			{ isLoading ? (
-				<Spinner />
-			) : (
-				<table className="widefat striped">
-					<thead>
-						<tr>
-							<th>{ __( 'Request', 'pv-redirects' ) }</th>
-							<th>{ __( 'Destination', 'pv-redirects' ) }</th>
-							<th>{ __( 'Status', 'pv-redirects' ) }</th>
-							<th>{ __( 'Source', 'pv-redirects' ) }</th>
-							<th>{ __( 'Actions', 'pv-redirects' ) }</th>
-						</tr>
-					</thead>
-					<tbody>
-						{ rows.length === 0 ? (
-							<tr>
-								<td colSpan={ 5 }>
-									{ __(
-										'No redirects yet. Add one above or with WP-CLI.',
-										'pv-redirects'
-									) }
-								</td>
-							</tr>
-						) : (
-							rows.map( ( row ) => (
-								<tr key={ row.request }>
-									<td>
-										<code>{ row.request }</code>
-									</td>
-									<td>
-										<Destination to={ row.to } />
-									</td>
-									<td>{ statusLabel( row.status ) }</td>
-									<td>{ __( 'Option', 'pv-redirects' ) }</td>
-									<td>
-										{ confirmingDelete === row.request ? (
-											<>
-												<Button
-													variant="primary"
-													isDestructive
-													isBusy={
-														deletingRequest ===
-														row.request
-													}
-													disabled={
-														deletingRequest !== ''
-													}
-													onClick={ () =>
-														handleDelete(
-															row.request
-														)
-													}
-												>
-													{ __(
-														'Confirm delete',
-														'pv-redirects'
-													) }
-												</Button>{ ' ' }
-												<Button
-													variant="secondary"
-													disabled={
-														deletingRequest !== ''
-													}
-													onClick={ () =>
-														setConfirmingDelete(
-															''
-														)
-													}
-												>
-													{ __(
-														'Cancel',
-														'pv-redirects'
-													) }
-												</Button>
-											</>
-										) : (
-											<>
-												<Button
-													variant="secondary"
-													size="small"
-													onClick={ () =>
-														setModalRow( row )
-													}
-												>
-													{ __(
-														'Edit',
-														'pv-redirects'
-													) }
-												</Button>{ ' ' }
-												<Button
-													variant="secondary"
-													isDestructive
-													size="small"
-													onClick={ () =>
-														setConfirmingDelete(
-															row.request
-														)
-													}
-												>
-													{ __(
-														'Delete',
-														'pv-redirects'
-													) }
-												</Button>
-											</>
-										) }
-									</td>
-								</tr>
-							) )
+			<TabPanel
+				tabs={ tabs }
+				initialTabName="all"
+				selectOnMove={ false }
+				onSelect={ handleTabSelect }
+			>
+				{ ( tab ) => (
+					<>
+						{ tab.name === 'post' && (
+							<p className="description">
+								{ __(
+									'Legacy redirects attached to pages or posts. Edit or remove them here — new redirects should be created with Add Redirect above.',
+									'pv-redirects'
+								) }
+							</p>
 						) }
-					</tbody>
-				</table>
-			) }
-			{ ! isLoading && rows.length > 0 && (
-				<p>
-					<Button
-						variant="secondary"
-						disabled={ page <= 1 }
-						onClick={ () => load( page - 1 ) }
-					>
-						{ __( 'Previous', 'pv-redirects' ) }
-					</Button>{ ' ' }
-					<span>{ pageLabel }</span>{ ' ' }
-					<Button
-						variant="secondary"
-						disabled={ page >= totalPages }
-						onClick={ () => load( page + 1 ) }
-					>
-						{ __( 'Next', 'pv-redirects' ) }
-					</Button>
-				</p>
-			) }
-			{ modalRow !== null && (
+						{ loadError !== '' && (
+							<Notice
+								status="error"
+								isDismissible={ false }
+								actions={ [
+									{
+										label: __( 'Retry', 'pv-redirects' ),
+										onClick: () =>
+											load( activeSource, page ),
+									},
+								] }
+							>
+								{ loadErrorMessage }
+							</Notice>
+						) }
+						{ isLoading && <Spinner /> }
+						{ ! isLoading &&
+							( loadError === '' || rows.length > 0 ) && (
+								<table className="widefat striped">
+									<thead>
+										<tr>
+											<th>
+												{ __(
+													'Request',
+													'pv-redirects'
+												) }
+											</th>
+											<th>
+												{ __(
+													'Destination',
+													'pv-redirects'
+												) }
+											</th>
+											<th>
+												{ __(
+													'Status',
+													'pv-redirects'
+												) }
+											</th>
+											<th>
+												{ __(
+													'Source',
+													'pv-redirects'
+												) }
+											</th>
+											<th>
+												{ __(
+													'Actions',
+													'pv-redirects'
+												) }
+											</th>
+										</tr>
+									</thead>
+									<tbody>
+										{ rows.length === 0 ? (
+											<tr>
+												<td colSpan={ 5 }>
+													{ emptyMessage( tab.name ) }
+												</td>
+											</tr>
+										) : (
+											rows.map( ( row ) => {
+												const key = rowKey( row );
+												const isPost =
+													row.source === 'post';
+
+												return (
+													<tr key={ key }>
+														<td>
+															{ row.request ? (
+																<code>
+																	{
+																		row.request
+																	}
+																</code>
+															) : (
+																'—'
+															) }
+														</td>
+														<td>
+															<Destination
+																to={ row.to }
+															/>
+														</td>
+														<td>
+															{ statusLabel(
+																row.status
+															) }
+														</td>
+														<td>
+															<SourceCell
+																row={ row }
+															/>
+														</td>
+														<td>
+															{ confirmingDeleteKey ===
+															key ? (
+																<>
+																	<Button
+																		variant="primary"
+																		isDestructive
+																		isBusy={
+																			deletingKey ===
+																			key
+																		}
+																		disabled={
+																			deletingKey !==
+																			''
+																		}
+																		onClick={ () =>
+																			handleDelete(
+																				row
+																			)
+																		}
+																	>
+																		{ isPost
+																			? __(
+																					'Remove redirect',
+																					'pv-redirects'
+																				)
+																			: __(
+																					'Confirm delete',
+																					'pv-redirects'
+																				) }
+																	</Button>{ ' ' }
+																	<Button
+																		variant="secondary"
+																		disabled={
+																			deletingKey !==
+																			''
+																		}
+																		onClick={ () =>
+																			setConfirmingDeleteKey(
+																				''
+																			)
+																		}
+																	>
+																		{ __(
+																			'Cancel',
+																			'pv-redirects'
+																		) }
+																	</Button>
+																</>
+															) : (
+																<>
+																	<Button
+																		variant="secondary"
+																		size="small"
+																		onClick={ () =>
+																			isPost
+																				? setPostModalRow(
+																						row
+																					)
+																				: setStandaloneModalRow(
+																						row
+																					)
+																		}
+																	>
+																		{ __(
+																			'Edit',
+																			'pv-redirects'
+																		) }
+																	</Button>{ ' ' }
+																	<Button
+																		variant="secondary"
+																		isDestructive
+																		size="small"
+																		onClick={ () =>
+																			setConfirmingDeleteKey(
+																				key
+																			)
+																		}
+																	>
+																		{ __(
+																			'Delete',
+																			'pv-redirects'
+																		) }
+																	</Button>
+																</>
+															) }
+														</td>
+													</tr>
+												);
+											} )
+										) }
+									</tbody>
+								</table>
+							) }
+						{ ! isLoading && rows.length > 0 && (
+							<p>
+								<Button
+									variant="secondary"
+									disabled={ page <= 1 }
+									onClick={ () =>
+										load( activeSource, page - 1 )
+									}
+								>
+									{ __( 'Previous', 'pv-redirects' ) }
+								</Button>{ ' ' }
+								<span>{ pageLabel }</span>{ ' ' }
+								<Button
+									variant="secondary"
+									disabled={ page >= totalPages }
+									onClick={ () =>
+										load( activeSource, page + 1 )
+									}
+								>
+									{ __( 'Next', 'pv-redirects' ) }
+								</Button>
+							</p>
+						) }
+					</>
+				) }
+			</TabPanel>
+			{ standaloneModalRow !== null && (
 				<RedirectFormModal
-					initial={ modalRow }
-					onSubmit={ handleSave }
-					onClose={ () => setModalRow( null ) }
+					initial={ standaloneModalRow }
+					onSubmit={ handleStandaloneSave }
+					onClose={ () => setStandaloneModalRow( null ) }
+				/>
+			) }
+			{ postModalRow !== null && (
+				<PostRedirectFormModal
+					initial={ postModalRow }
+					onSubmit={ handlePostSave }
+					onClose={ () => setPostModalRow( null ) }
 				/>
 			) }
 		</>

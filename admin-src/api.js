@@ -35,13 +35,18 @@ async function request( path, options = {} ) {
 }
 
 /**
- * List redirects (one page). Rows are keyed by request path.
+ * List redirects across standalone and/or post-attached sources (one page).
  *
- * @param {number} page 1-based page number.
- * @return {Promise<Object>} Paged data: `redirects` keyed by request path, plus `total`, `page`, and `per_page`.
+ * @param {string} source Source filter: `all`, `standalone`, or `post`.
+ * @param {number} page   1-based page number.
+ * @return {Promise<Object>} Paged data: `entries`, `total`, `counts`, `page`, and `per_page`.
  */
-export function listRedirects( page ) {
-	return request( `/redirects?page=${ page }&per_page=${ PER_PAGE }` );
+export function listRedirectEntries( source, page ) {
+	return request(
+		`/redirect-entries?source=${ encodeURIComponent(
+			source
+		) }&page=${ page }&per_page=${ PER_PAGE }`
+	);
 }
 
 /**
@@ -92,6 +97,32 @@ export function deleteRedirect( requestPath ) {
 	return request( '/redirects', {
 		method: 'DELETE',
 		data: { request: requestPath },
+	} );
+}
+
+/**
+ * Update an existing redirect attached to a WordPress post or page.
+ *
+ * @param {number}  postId WordPress post ID.
+ * @param {string}  to     Destination.
+ * @param {number}  status HTTP status (301/302/307/308).
+ * @param {boolean} active Whether the post redirect is active.
+ */
+export function updatePostRedirect( postId, to, status, active ) {
+	return request( `/post-redirects/${ postId }`, {
+		method: 'PUT',
+		data: { to, status, active },
+	} );
+}
+
+/**
+ * Remove redirect metadata from a WordPress post or page without deleting the content.
+ *
+ * @param {number} postId WordPress post ID.
+ */
+export function deletePostRedirect( postId ) {
+	return request( `/post-redirects/${ postId }`, {
+		method: 'DELETE',
 	} );
 }
 

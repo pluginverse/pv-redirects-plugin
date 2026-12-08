@@ -10,6 +10,7 @@ use function add_action;
 use function array_values;
 use function ctype_digit;
 use function delete_post_meta;
+use function get_post;
 use function get_post_meta;
 use function get_post_types;
 use function in_array;
@@ -72,6 +73,8 @@ final class PostMetaStore {
 			);
 		}
 
+		OptionStore::assertValidDestination( $to );
+
 		update_post_meta( $post_id, self::META_TO, $to );
 		update_post_meta( $post_id, self::META_STATUS, (string) $status );
 		update_post_meta( $post_id, self::META_ACTIVE, $active ? '1' : '' );
@@ -81,6 +84,40 @@ final class PostMetaStore {
 		// The writes above already fired the meta hooks; the map is current, so drop any
 		// pending shutdown rebuild.
 		self::$map_rebuild_pending = false;
+	}
+
+	/**
+	 * Find one manageable public-post-type post that currently carries a non-empty redirect
+	 * destination (active or inactive, excluding trash and auto-drafts).
+	 */
+	public static function findRedirectPost( int $post_id ): ?WP_Post {
+		if ( $post_id < 1 ) {
+			return null;
+		}
+
+		$post = get_post( $post_id );
+
+		if ( ! $post instanceof WP_Post ) {
+			return null;
+		}
+
+		$public_post_types = array_values( (array) get_post_types( [ 'public' => true ], 'names' ) );
+
+		if ( ! in_array( $post->post_type, $public_post_types, true ) ) {
+			return null;
+		}
+
+		if ( in_array( $post->post_status, [ 'trash', 'auto-draft' ], true ) ) {
+			return null;
+		}
+
+		$to = get_post_meta( $post->ID, self::META_TO, true );
+
+		if ( ! is_string( $to ) || $to === '' ) {
+			return null;
+		}
+
+		return $post;
 	}
 
 	/**
@@ -169,6 +206,65 @@ final class PostMetaStore {
 		self::$map_rebuild_pending = false;
 
 		RedirectMap::rebuild();
+	}
+
+	/**
+	 * All public-post-type posts carrying a non-empty per-post redirect (active and inactive,
+	 * excluding trash/auto-draft), ordered by ID ascending. Primes the post and postmeta caches
+	 * in one query for admin/REST listing.
+	 *
+	 * @return list<array{post: WP_Post, to: string, status: int, active: bool}>
+	 */
+	public static function allRedirectPosts(): array {
+		$post_types = array_values( (array) get_post_types( [ 'public' => true ], 'names' ) );
+
+		if ( $post_types === [] ) {
+			return [];
+		}
+
+		$query = new WP_Query(
+			[
+				'post_type'              => $post_types,
+				'post_status'            => [ 'any', 'inherit' ],
+				'posts_per_page'         => -1,
+				'orderby'                => 'ID',
+				'order'                  => 'ASC',
+				'no_found_rows'          => true,
+				'update_post_meta_cache' => true,
+				'update_post_term_cache' => false,
+				'meta_query'             => [
+					[
+						'key'     => self::META_TO,
+						'value'   => '',
+						'compare' => '!=',
+					],
+				],
+			]
+		);
+
+		$redirects  = [];
+		$foundPosts = is_array( $query->posts ) ? $query->posts : [];
+
+		foreach ( $foundPosts as $post ) {
+			if ( ! $post instanceof WP_Post ) {
+				continue;
+			}
+
+			$to = get_post_meta( $post->ID, self::META_TO, true );
+
+			if ( ! is_string( $to ) || $to === '' ) {
+				continue;
+			}
+
+			$redirects[] = [
+				'post'   => $post,
+				'to'     => $to,
+				'status' => self::sanitizeStatus( get_post_meta( $post->ID, self::META_STATUS, true ) ),
+				'active' => get_post_meta( $post->ID, self::META_ACTIVE, true ) === '1',
+			];
+		}
+
+		return $redirects;
 	}
 
 	/**

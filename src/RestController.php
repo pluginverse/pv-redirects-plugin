@@ -4,19 +4,29 @@ namespace PV\Redirects;
 
 use InvalidArgumentException;
 use WP_Error;
+use WP_Post;
 use WP_REST_Request;
 use WP_REST_Response;
 use WP_REST_Server;
 
 use function __;
+use function array_slice;
+use function count;
 use function current_user_can;
+use function get_edit_post_link;
+use function get_permalink;
+use function get_post_status_object;
+use function get_post_type_object;
 use function in_array;
 use function is_array;
+use function is_bool;
 use function is_int;
+use function is_object;
 use function is_string;
 use function rawurldecode;
 use function register_rest_route;
 use function sprintf;
+use function trim;
 
 /**
  * REST API backing the admin app: namespace `pv-redirects/v1`, `manage_options` on every
@@ -131,6 +141,101 @@ final class RestController {
 
 		register_rest_route(
 			self::API_NAMESPACE,
+			'/redirect-entries',
+			[
+				[
+					'methods'             => WP_REST_Server::READABLE,
+					'callback'            => '\PV\Redirects\RestController::listRedirectEntries',
+					'permission_callback' => '\PV\Redirects\RestController::canManage',
+					'args'                => [
+						'source'   => [
+							'type'    => 'string',
+							'default' => 'all',
+							'enum'    => [ 'all', 'standalone', 'post' ],
+						],
+						'page'     => [
+							'type'    => 'integer',
+							'default' => 1,
+							'minimum' => 1,
+						],
+						'per_page' => [
+							'type'    => 'integer',
+							'default' => 50,
+							'minimum' => 1,
+							'maximum' => 500,
+						],
+					],
+				],
+			]
+		);
+
+		register_rest_route(
+			self::API_NAMESPACE,
+			'/post-redirects',
+			[
+				[
+					'methods'             => WP_REST_Server::READABLE,
+					'callback'            => '\PV\Redirects\RestController::listPostRedirects',
+					'permission_callback' => '\PV\Redirects\RestController::canManage',
+					'args'                => [
+						'page'     => [
+							'type'    => 'integer',
+							'default' => 1,
+							'minimum' => 1,
+						],
+						'per_page' => [
+							'type'    => 'integer',
+							'default' => 50,
+							'minimum' => 1,
+							'maximum' => 500,
+						],
+					],
+				],
+			]
+		);
+
+		register_rest_route(
+			self::API_NAMESPACE,
+			'/post-redirects/(?P<post_id>\d+)',
+			[
+				[
+					'methods'             => WP_REST_Server::READABLE,
+					'callback'            => '\PV\Redirects\RestController::getPostRedirect',
+					'permission_callback' => '\PV\Redirects\RestController::canManage',
+					'args'                => self::postIdArg(),
+				],
+				[
+					'methods'             => 'PUT',
+					'callback'            => '\PV\Redirects\RestController::updatePostRedirect',
+					'permission_callback' => '\PV\Redirects\RestController::canManage',
+					'args'                => self::postIdArg() + [
+						'to'     => [
+							'type'     => 'string',
+							'required' => true,
+						],
+						// No enum: bad status reaches the controller so the error contract
+						// stays pv_redirects_invalid_status (400) across entry points.
+						'status' => [
+							'type'     => 'integer',
+							'required' => true,
+						],
+						'active' => [
+							'type'     => 'boolean',
+							'required' => false,
+						],
+					],
+				],
+				[
+					'methods'             => WP_REST_Server::DELETABLE,
+					'callback'            => '\PV\Redirects\RestController::deletePostRedirect',
+					'permission_callback' => '\PV\Redirects\RestController::canManage',
+					'args'                => self::postIdArg(),
+				],
+			]
+		);
+
+		register_rest_route(
+			self::API_NAMESPACE,
 			'/settings',
 			[
 				[
@@ -228,6 +333,208 @@ final class RestController {
 			[
 				'success' => true,
 				'data'    => [ 'request' => $request_key, 'deleted' => true ],
+			],
+			200
+		);
+	}
+
+	/**
+	 * GET /redirect-entries — unified paged list across standalone and post-attached
+	 * redirects, with source filter (`all` | `standalone` | `post`) and per-source counts.
+	 */
+	public static function listRedirectEntries( WP_REST_Request $request ): WP_REST_Response {
+		$source = self::stringParam( $request, 'source' );
+
+		if ( ! in_array( $source, [ 'all', 'standalone', 'post' ], true ) ) {
+			$source = 'all';
+		}
+
+		$page     = self::positiveInt( $request->get_param( 'page' ), 1 );
+		$per_page = self::positiveInt( $request->get_param( 'per_page' ), 50 );
+		$offset   = ( $page - 1 ) * $per_page;
+
+		$standalone_rows  = OptionStore::all();
+		$post_rows        = PostMetaStore::allRedirectPosts();
+		$standalone_count = count( $standalone_rows );
+		$post_count       = count( $post_rows );
+		$all_count        = $standalone_count + $post_count;
+
+		$entries = [];
+
+		if ( $source === 'standalone' ) {
+			foreach ( array_slice( $standalone_rows, $offset, $per_page, true ) as $request_key => $row ) {
+				$entries[] = self::serializeStandaloneRedirect( $request_key, $row );
+			}
+
+			$total = $standalone_count;
+		} elseif ( $source === 'post' ) {
+			foreach ( array_slice( $post_rows, $offset, $per_page ) as $row ) {
+				$entries[] = self::serializePostRedirect( $row['post'], $row );
+			}
+
+			$total = $post_count;
+		} else {
+			if ( $offset < $standalone_count ) {
+				foreach ( array_slice( $standalone_rows, $offset, $per_page, true ) as $request_key => $row ) {
+					$entries[] = self::serializeStandaloneRedirect( $request_key, $row );
+				}
+
+				$remaining = $per_page - count( $entries );
+
+				if ( $remaining > 0 ) {
+					foreach ( array_slice( $post_rows, 0, $remaining ) as $row ) {
+						$entries[] = self::serializePostRedirect( $row['post'], $row );
+					}
+				}
+			} else {
+				foreach ( array_slice( $post_rows, $offset - $standalone_count, $per_page ) as $row ) {
+					$entries[] = self::serializePostRedirect( $row['post'], $row );
+				}
+			}
+
+			$total = $all_count;
+		}
+
+		return new WP_REST_Response(
+			[
+				'success' => true,
+				'data'    => [
+					'entries'  => $entries,
+					'total'    => $total,
+					'counts'   => [
+						'all'        => $all_count,
+						'standalone' => $standalone_count,
+						'post'       => $post_count,
+					],
+					'page'     => $page,
+					'per_page' => $per_page,
+				],
+			],
+			200
+		);
+	}
+
+	/**
+	 * GET /post-redirects — paged list of existing post-attached redirects.
+	 */
+	public static function listPostRedirects( WP_REST_Request $request ): WP_REST_Response {
+		$post_rows = PostMetaStore::allRedirectPosts();
+		$page      = self::positiveInt( $request->get_param( 'page' ), 1 );
+		$per_page  = self::positiveInt( $request->get_param( 'per_page' ), 50 );
+		$entries   = [];
+
+		foreach ( array_slice( $post_rows, ( $page - 1 ) * $per_page, $per_page ) as $row ) {
+			$entries[] = self::serializePostRedirect( $row['post'], $row );
+		}
+
+		return new WP_REST_Response(
+			[
+				'success' => true,
+				'data'    => [
+					'redirects' => $entries,
+					'total'     => count( $post_rows ),
+					'page'      => $page,
+					'per_page'  => $per_page,
+				],
+			],
+			200
+		);
+	}
+
+	/**
+	 * GET /post-redirects/{post_id} — 404 when the post does not exist or carries no redirect.
+	 */
+	public static function getPostRedirect( WP_REST_Request $request ): WP_REST_Response|WP_Error {
+		$post = PostMetaStore::findRedirectPost( self::positiveInt( $request->get_param( 'post_id' ), 0 ) );
+
+		if ( $post === null ) {
+			return self::error( 'pv_redirects_not_found', __( 'Post redirect not found.', 'pv-redirects' ), 404 );
+		}
+
+		return new WP_REST_Response(
+			[
+				'success' => true,
+				'data'    => self::serializePostRedirect( $post, PostMetaStore::get( $post->ID ) ),
+			],
+			200
+		);
+	}
+
+	/**
+	 * PUT /post-redirects/{post_id} — update an existing post-attached redirect only.
+	 * Rejects posts that do not already carry a redirect with 404 so new redirects stay
+	 * standalone.
+	 */
+	public static function updatePostRedirect( WP_REST_Request $request ): WP_REST_Response|WP_Error {
+		$post = PostMetaStore::findRedirectPost( self::positiveInt( $request->get_param( 'post_id' ), 0 ) );
+
+		if ( $post === null ) {
+			return self::error( 'pv_redirects_not_found', __( 'Post redirect not found.', 'pv-redirects' ), 404 );
+		}
+
+		$to     = self::stringParam( $request, 'to' );
+		$status = self::intParam( $request, 'status', 0 );
+
+		if ( ! in_array( $status, OptionStore::STATUSES, true ) ) {
+			return self::error(
+				'pv_redirects_invalid_status',
+				__( 'Invalid redirect status; expected one of: 301, 302, 307, 308.', 'pv-redirects' ),
+				400
+			);
+		}
+
+		if ( trim( $to ) === '' ) {
+			return self::error(
+				'pv_redirects_invalid_destination',
+				__( 'Invalid redirect destination; destination is required.', 'pv-redirects' ),
+				400
+			);
+		}
+
+		try {
+			OptionStore::assertValidDestination( $to );
+		} catch ( InvalidArgumentException ) {
+			return self::error(
+				'pv_redirects_invalid_destination',
+				__( 'Invalid redirect destination; control characters and destinations longer than 2048 characters are not allowed.', 'pv-redirects' ),
+				400
+			);
+		}
+
+		$active_param = $request->get_param( 'active' );
+		$active       = is_bool( $active_param ) ? $active_param : PostMetaStore::get( $post->ID )['active'];
+
+		PostMetaStore::set( $post->ID, $to, $status, $active );
+
+		return new WP_REST_Response(
+			[
+				'success' => true,
+				'data'    => self::serializePostRedirect( $post, PostMetaStore::get( $post->ID ) ),
+			],
+			200
+		);
+	}
+
+	/**
+	 * DELETE /post-redirects/{post_id} — remove redirect meta from a post without deleting
+	 * the post itself; 404 when the post does not exist or carries no redirect.
+	 */
+	public static function deletePostRedirect( WP_REST_Request $request ): WP_REST_Response|WP_Error {
+		$post = PostMetaStore::findRedirectPost( self::positiveInt( $request->get_param( 'post_id' ), 0 ) );
+
+		if ( $post === null ) {
+			return self::error( 'pv_redirects_not_found', __( 'Post redirect not found.', 'pv-redirects' ), 404 );
+		}
+
+		PostMetaStore::delete( $post->ID );
+
+		return new WP_REST_Response(
+			[
+				'success' => true,
+				'data'    => [
+					'post_id' => $post->ID,
+					'deleted' => true,
+				],
 			],
 			200
 		);
@@ -371,6 +678,61 @@ final class RestController {
 	}
 
 	/**
+	 * @param  array{to: string, status: int}  $row
+	 *
+	 * @return array{source: 'standalone', request: string, to: string, status: int, active: true}
+	 */
+	private static function serializeStandaloneRedirect( string $request_key, array $row ): array {
+		return [
+			'source'  => 'standalone',
+			'request' => $request_key,
+			'to'      => $row['to'],
+			'status'  => $row['status'],
+			'active'  => true,
+		];
+	}
+
+	/**
+	 * @param  array{to: string, status: int, active: bool}  $rule
+	 *
+	 * @return array{source: 'post', post_id: int, request: string, to: string, status: int, active: bool, post_title: string, post_type: string, post_type_label: string, post_status: string, post_status_label: string, edit_url: string|null}
+	 */
+	private static function serializePostRedirect( WP_Post $post, array $rule ): array {
+		$permalink = get_permalink( $post->ID );
+		$request   = is_string( $permalink ) && $permalink !== '' ? RedirectMap::permalinkPath( $permalink ) : '';
+
+		$post_type_object = get_post_type_object( $post->post_type );
+		$post_type_label  = $post_type_object !== null && $post_type_object->labels->singular_name !== ''
+			? $post_type_object->labels->singular_name
+			: $post->post_type;
+
+		$post_status_object = get_post_status_object( $post->post_status );
+		$post_status_label  = is_object( $post_status_object )
+			&& isset( $post_status_object->label )
+			&& is_string( $post_status_object->label )
+			&& $post_status_object->label !== ''
+			? $post_status_object->label
+			: $post->post_status;
+
+		$edit_url = get_edit_post_link( $post->ID, 'raw' );
+
+		return [
+			'source'            => 'post',
+			'post_id'           => $post->ID,
+			'request'           => $request,
+			'to'                => $rule['to'],
+			'status'            => $rule['status'],
+			'active'            => $rule['active'],
+			'post_title'        => $post->post_title,
+			'post_type'         => $post->post_type,
+			'post_type_label'   => $post_type_label,
+			'post_status'       => $post->post_status,
+			'post_status_label' => $post_status_label,
+			'edit_url'          => is_string( $edit_url ) && $edit_url !== '' ? $edit_url : null,
+		];
+	}
+
+	/**
 	 * @return array<string, array<string, mixed>>
 	 */
 	private static function requestArg(): array {
@@ -378,6 +740,19 @@ final class RestController {
 			'request' => [
 				'type'     => 'string',
 				'required' => true,
+			],
+		];
+	}
+
+	/**
+	 * @return array<string, array<string, mixed>>
+	 */
+	private static function postIdArg(): array {
+		return [
+			'post_id' => [
+				'type'     => 'integer',
+				'required' => true,
+				'minimum'  => 1,
 			],
 		];
 	}

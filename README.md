@@ -62,7 +62,7 @@ Settings live in the **PV Redirects** admin screen and the REST API (`GET/POST /
 | `preserve_qs` | `true` | Carries the incoming query string onto the destination |
 | `default_status` | `301` | Status used when a rule does not specify one |
 
-Quick redirects are managed via the admin table, `wp pv-redirects`, or the REST API. Per-post redirects are managed from the editor sidebar panel (**Redirect** in any public post type): destination, status, and an active toggle, saved to post meta via REST.
+Quick redirects are managed via the admin table, `wp pv-redirects`, or the REST API. Existing per-post redirects can also be viewed, edited, or removed from the **PV Redirects** admin screen (creating new redirects there remains standalone-only), or managed from the editor sidebar panel (**Redirect** in any public post type).
 
 ## CLI Reference
 

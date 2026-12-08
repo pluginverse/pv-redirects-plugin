@@ -224,10 +224,10 @@ final class RedirectMap {
 	}
 
 	/**
-	 * Turn a post permalink into an exact-map key: strip scheme+host and the home path
-	 * prefix so keys line up with the home-stripped request paths the matcher sees.
+	 * Turn a post permalink into a site-relative path+query (preserving original case):
+	 * strip scheme+host and the home path prefix so it lines up with request paths.
 	 */
-	private static function permalinkKey( string $permalink, bool $case_sensitive ): string {
+	public static function permalinkPath( string $permalink ): string {
 		$path  = (string) wp_parse_url( $permalink, PHP_URL_PATH );
 		$query = (string) wp_parse_url( $permalink, PHP_URL_QUERY );
 
@@ -241,7 +241,15 @@ final class RedirectMap {
 			$path = '/'.$path;
 		}
 
-		return Matcher::normalizeExactKey( $query === '' ? $path : $path.'?'.$query, $case_sensitive );
+		return $query === '' ? $path : $path.'?'.$query;
+	}
+
+	/**
+	 * Turn a post permalink into an exact-map key: strip scheme+host and the home path
+	 * prefix so keys line up with the home-stripped request paths the matcher sees.
+	 */
+	private static function permalinkKey( string $permalink, bool $case_sensitive ): string {
+		return Matcher::normalizeExactKey( self::permalinkPath( $permalink ), $case_sensitive );
 	}
 
 	/**

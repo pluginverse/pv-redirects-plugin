@@ -72,15 +72,23 @@ redirect manager — CLI-first, no jQuery, wildcard-capable.
 ### Admin, CLI, REST
 
 - Status defaults to 301; explicit configured statuses remain unchanged. Status selectors provide guidance on permanent, temporary, and method-preserving redirects.
-- Admin page "PV Redirects": redirects table (add/edit/delete via Modal, wildcard-aware warnings,
-  two-step destructive delete) and settings panel — built on @wordpress/components, zero jQuery.
+- Admin page "PV Redirects": unified redirects table with source tabs (`All`, `Standalone`,
+  `Pages & Posts` with counts), standalone-only creation via Modal (wildcard-aware warnings),
+  modal editing and two-step destructive removal for both standalone rules and existing
+  page/post-attached redirects (removing a post redirect clears only its `_pv_redirect_*` meta and
+  never deletes the post), and settings panel — built on `@wordpress/components`, zero jQuery.
+  Empty-state copy avoids WP-CLI jargon.
 - Editor sidebar panel "Redirect" manages the per-post redirect via REST-registered meta; the
   panel only enqueues for users holding the filterable redirect capability (ADR-0006) and never
   loads outside the post-edit screen.
 - CLI (`wp pv-redirects`): `rebuild`, `migrate`, `list --format=…`, `create`, `delete`, `match`,
   `test`. Non-interactive, JSON/CSV output for automation.
-- REST `pv-redirects/v1` (capability `manage_options`): redirects CRUD + settings. Success bodies
-  are `{success, data}`; errors are standard `WP_Error` bodies with `pv_redirects_*` codes.
+- REST `pv-redirects/v1` (capability `manage_options`): standalone redirects CRUD (`/redirects`),
+  unified paged listing with source filtering and counts (`/redirect-entries`), existing
+  post-attached redirect read/update/delete (`/post-redirects`, `/post-redirects/{post_id}`;
+  no creation route — `PUT` returns `404` when a post has no attached redirect, ADR-0011), and
+  settings (`/settings`). Success bodies are `{success, data}`; errors are standard `WP_Error`
+  bodies with `pv_redirects_*` codes.
 - Collection `PUT /redirects` and `DELETE /redirects` accept the exact request key in JSON data;
   the admin uses these routes so encoded slashes never enter URL paths. Existing item routes
   remain supported. Literal percent escapes, plus signs, query strings, and wildcards in JSON
@@ -128,3 +136,4 @@ redirect manager — CLI-first, no jQuery, wildcard-capable.
 - [0008: Send redirect mutation keys in JSON bodies](../decisions/0008-redirect-keys-in-json.md)
 
 - [0010: Precompute safe permanent redirect chains](../decisions/0010-precompute-safe-redirect-chains.md)
+- [0011: Manage existing per-post redirects from the PV admin page without adding new ones](../decisions/0011-admin-post-redirect-management.md)

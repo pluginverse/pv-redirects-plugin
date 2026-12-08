@@ -6,6 +6,14 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Added
+
+- Show existing page- and post-attached redirects (active and inactive) alongside standalone redirects on the PV Redirects admin screen, with source filter tabs (`All`, `Standalone`, `Pages & Posts`) and REST endpoints to edit or remove them without deleting the underlying content; creating new redirects remains standalone-only ([ADR-0011](docs/decisions/0011-admin-post-redirect-management.md)).
+
+### Changed
+
+- Remove the WP-CLI reference from the empty-state message on the PV Redirects admin screen and label standalone rules as `Standalone` instead of `Option`.
+
 ## [1.1.2] - 2026-12-07
 
 ### Fixed

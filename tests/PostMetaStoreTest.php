@@ -89,6 +89,14 @@ final class PostMetaStoreTest extends TestCase {
 		PostMetaStore::set( $post_id, '/x/', 200, true );
 	}
 
+	public function testSetRejectsInvalidDestination(): void {
+		$post_id = self::factory()->post->create();
+
+		$this->expectException( InvalidArgumentException::class );
+
+		PostMetaStore::set( $post_id, "/bad\r\nHeader: x", 301, true );
+	}
+
 	public function testDeleteRemovesAllMetaKeys(): void {
 		$post_id = self::factory()->post->create();
 
@@ -247,6 +255,59 @@ final class PostMetaStoreTest extends TestCase {
 			[ $active => [ 'to' => '/target/', 'status' => 308 ] ],
 			PostMetaStore::activeRedirectPosts()
 		);
+	}
+
+	public function testAllRedirectPostsIncludesActiveInactiveAndDraftsButExcludesTrashAndEmpty(): void {
+		$active_post   = self::factory()->post->create( [ 'post_name' => 'all-active' ] );
+		$inactive_page = self::factory()->post->create( [ 'post_type' => 'page', 'post_name' => 'all-inactive' ] );
+		$draft_post    = self::factory()->post->create( [ 'post_status' => 'draft', 'post_name' => 'all-draft' ] );
+		$trashed_post  = self::factory()->post->create( [ 'post_name' => 'all-trashed' ] );
+		$empty_to      = self::factory()->post->create( [ 'post_name' => 'all-empty' ] );
+		self::factory()->post->create( [ 'post_name' => 'all-plain' ] );
+
+		PostMetaStore::set( $active_post, '/target-active/', 308, true );
+		PostMetaStore::set( $inactive_page, '/target-inactive/', 302, false );
+		PostMetaStore::set( $draft_post, '/target-draft/', 301, true );
+		PostMetaStore::set( $trashed_post, '/target-trashed/', 301, true );
+		wp_update_post( [ 'ID' => $trashed_post, 'post_status' => 'trash' ] );
+		update_post_meta( $empty_to, PostMetaStore::META_TO, '' );
+		update_post_meta( $empty_to, PostMetaStore::META_ACTIVE, '1' );
+
+		$rows = PostMetaStore::allRedirectPosts();
+
+		static::assertCount( 3, $rows );
+		static::assertSame( $active_post, $rows[0]['post']->ID );
+		static::assertSame( '/target-active/', $rows[0]['to'] );
+		static::assertSame( 308, $rows[0]['status'] );
+		static::assertTrue( $rows[0]['active'] );
+
+		static::assertSame( $inactive_page, $rows[1]['post']->ID );
+		static::assertSame( '/target-inactive/', $rows[1]['to'] );
+		static::assertSame( 302, $rows[1]['status'] );
+		static::assertFalse( $rows[1]['active'] );
+
+		static::assertSame( $draft_post, $rows[2]['post']->ID );
+		static::assertSame( '/target-draft/', $rows[2]['to'] );
+		static::assertTrue( $rows[2]['active'] );
+	}
+
+	public function testFindRedirectPostChecksExistenceTypeStatusAndDestination(): void {
+		$active_page   = self::factory()->post->create( [ 'post_type' => 'page', 'post_name' => 'find-active' ] );
+		$inactive_post = self::factory()->post->create( [ 'post_name' => 'find-inactive' ] );
+		$plain_post    = self::factory()->post->create( [ 'post_name' => 'find-plain' ] );
+		$trashed_post  = self::factory()->post->create( [ 'post_name' => 'find-trashed' ] );
+
+		PostMetaStore::set( $active_page, '/dest-a/', 301, true );
+		PostMetaStore::set( $inactive_post, '/dest-b/', 302, false );
+		PostMetaStore::set( $trashed_post, '/dest-c/', 301, true );
+		wp_update_post( [ 'ID' => $trashed_post, 'post_status' => 'trash' ] );
+
+		static::assertSame( $active_page, PostMetaStore::findRedirectPost( $active_page )?->ID );
+		static::assertSame( $inactive_post, PostMetaStore::findRedirectPost( $inactive_post )?->ID );
+		static::assertNull( PostMetaStore::findRedirectPost( $plain_post ) );
+		static::assertNull( PostMetaStore::findRedirectPost( $trashed_post ) );
+		static::assertNull( PostMetaStore::findRedirectPost( 0 ) );
+		static::assertNull( PostMetaStore::findRedirectPost( 999999 ) );
 	}
 
 	// ---------------------------------------------------------------- helpers
