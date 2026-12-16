@@ -32,6 +32,9 @@ use function update_option;
  *
  * @phpstan-type ExactRule array{to: string, status: int, src: string, id?: int, resolved_to?: string}
  * @phpstan-type PostRule array{to: string, status: int, resolved_to?: string}
+ * @phpstan-type EffectiveRule array{to: string, status: int}
+ * @phpstan-type RedirectChange array{request: string, post_id: int|null, before: EffectiveRule|null, after: EffectiveRule|null}
+ * @phpstan-type Changes array{redirects: list<RedirectChange>, settings: array<string, array{before: bool|int, after: bool|int}>}
  * @phpstan-type Map array{v: int, built: int, settings: array{enabled: bool, case_sensitive: bool, preserve_qs: bool, default_status: int}, exact: array<string, ExactRule>, wildcards: array<int, WildcardRule>, posts: array<int, PostRule>}
  */
 final class RedirectMap {
@@ -42,7 +45,8 @@ final class RedirectMap {
 
 	/**
 	 * Recompute the map from `pv_redirects` + active per-post meta + settings and persist it.
-	 * Safe to call repeatedly; fires `pv/redirects/map_rebuilt` afterwards.
+	 * Safe to call repeatedly; fires `pv/redirects/map_rebuilt` afterwards, then
+	 * `pv/redirects/changed` when the result differs from the previous map.
 	 *
 	 * @return Map
 	 */
@@ -50,6 +54,7 @@ final class RedirectMap {
 		// Keys must come from real permalinks, never from rewritten ones.
 		PermalinkRewriter::stop();
 
+		$previous  = self::getShape();
 		$settings  = Settings::all();
 		$case_sensitive = $settings['case_sensitive'];
 		$exact     = [];
@@ -134,7 +139,85 @@ final class RedirectMap {
 
 		do_action( 'pv/redirects/map_rebuilt', $map );
 
+		$changes = self::changes( $previous, $map );
+
+		if ( $changes['redirects'] !== [] || $changes['settings'] !== [] ) {
+			do_action( 'pv/redirects/changed', $changes );
+		}
+
 		return $map;
+	}
+
+	/**
+	 * What visitors will notice between two maps: redirects whose final destination or
+	 * status differs, and settings whose value differs.
+	 *
+	 * @param  Map|array{v: 0}  $before
+	 * @param  Map              $after
+	 *
+	 * @return Changes
+	 */
+	private static function changes( array $before, array $after ): array {
+		$rules_before = $before['v'] === 0 ? [] : self::effectiveRules( $before );
+		$rules_after  = self::effectiveRules( $after );
+		$redirects    = [];
+
+		foreach ( $rules_after + $rules_before as $key => $rule ) {
+			$old = $rules_before[$key] ?? null;
+			$new = $rules_after[$key] ?? null;
+
+			if ( ( $old['rule'] ?? null ) === ( $new['rule'] ?? null ) ) {
+				continue;
+			}
+
+			$redirects[] = [
+				'request' => $rule['request'],
+				'post_id' => $new['post_id'] ?? $old['post_id'] ?? null,
+				'before'  => $old['rule'] ?? null,
+				'after'   => $new['rule'] ?? null,
+			];
+		}
+
+		$settings = [];
+
+		foreach ( $before['v'] === 0 ? [] : $before['settings'] as $name => $value ) {
+			if ( $value !== $after['settings'][$name] ) {
+				$settings[$name] = [ 'before' => $value, 'after' => $after['settings'][$name] ];
+			}
+		}
+
+		return [ 'redirects' => $redirects, 'settings' => $settings ];
+	}
+
+	/**
+	 * Every exact and wildcard rule reduced to where it finally leads. Keyed by exact key or
+	 * compiled regex: two wildcard patterns can read the same but match differently.
+	 *
+	 * @param  Map  $map
+	 *
+	 * @return array<string, array{request: string, post_id: int|null, rule: EffectiveRule}>
+	 */
+	private static function effectiveRules( array $map ): array {
+		$rules = [];
+
+		foreach ( $map['exact'] as $key => $rule ) {
+			$rules[$key] = [
+				'request' => $key,
+				'post_id' => $rule['id'] ?? null,
+				'rule'    => [ 'to' => $rule['resolved_to'] ?? $rule['to'], 'status' => $rule['status'] ],
+			];
+		}
+
+		foreach ( $map['wildcards'] as $rule ) {
+			// The first rule wins when two share a regex, as in matching.
+			$rules[$rule['regex']] ??= [
+				'request' => Matcher::wildcardPattern( $rule['regex'] ),
+				'post_id' => null,
+				'rule'    => [ 'to' => $rule['to'], 'status' => $rule['status'] ],
+			];
+		}
+
+		return $rules;
 	}
 
 	/**

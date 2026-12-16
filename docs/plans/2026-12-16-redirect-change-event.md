@@ -1,7 +1,7 @@
 ---
 title: "Plan: redirect change event"
 description: "Fire one action that says which redirects and settings changed, so cache plugins can clear the right pages."
-status: approved
+status: done
 date: 2026-12-16
 size: bounded
 specs: ["redirects"]

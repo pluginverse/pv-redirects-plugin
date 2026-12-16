@@ -11,9 +11,11 @@ use function implode;
 use function wp_parse_url;
 use function preg_match;
 use function preg_quote;
+use function preg_replace;
 use function preg_replace_callback;
 use function rtrim;
 use function str_contains;
+use function str_ends_with;
 use function str_starts_with;
 use function strtolower;
 use function substr;
@@ -104,6 +106,25 @@ final class Matcher {
 		}
 
 		return '#^/'.implode( '/', $parts ).'$#';
+	}
+
+	/**
+	 * Reverse compileWildcard() back into the user-facing pattern. The map stores only the
+	 * compiled regex, so this is reconstruction — faithful for the shapes compileWildcard()
+	 * produces.
+	 */
+	public static function wildcardPattern( string $regex ): string {
+		$pattern = str_starts_with( $regex, '#^/' ) && str_ends_with( $regex, '$#' )
+			? '/'.substr( $regex, 3, -2 )
+			: $regex;
+
+		$pattern = (string) preg_replace( '/\(\?P<rest>\.\+\)/', '*', $pattern );
+
+		$pattern = (string) preg_replace( '/\(\?P<s\d+>\[\^\/\]\+\)/', '*', $pattern );
+
+		// preg_quote escapes literal characters in pattern segments ('old-blog' becomes
+		// 'old\-blog'); undo those escapes for display.
+		return (string) preg_replace( '~\\\\([.+*?\[\]^$(){}=!<>|:\-#])~', '$1', $pattern );
 	}
 
 	/**

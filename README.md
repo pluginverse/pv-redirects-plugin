@@ -153,6 +153,48 @@ add_action('pv/redirects/redirect', static function(string $request, array $rule
 }, 10, 2);
 ```
 
+#### pv/redirects/changed
+
+Fires once the new redirects are live, whichever way they were changed: admin screen, editor panel, REST, or WP-CLI. It doesn't fire when nothing changed. Use it to clear cached pages.
+
+```php
+$changes = [
+    'redirects' => [
+        [
+            'request' => '/old-page/',                             // a wildcard shows its pattern: '/old/*'
+            'post_id' => 123,                                      // null for a standalone redirect
+            'before'  => [ 'to' => '/first/', 'status' => 301 ],   // null when added
+            'after'   => [ 'to' => '/second/', 'status' => 301 ],  // null when removed
+        ],
+    ],
+    'settings' => [
+        'enabled' => [ 'before' => true, 'after' => false ],       // only settings that changed
+    ],
+];
+```
+
+- **`to`** is the final destination, so a redirect is also listed when a later hop in its chain changes.
+- **`request`** is lowercase unless matching is case-sensitive. The redirect also answers with the trailing slash added or removed, so clear both forms.
+
+Example, where `my_cache_clear_url()` and `my_cache_clear_site()` stand in for your cache plugin's functions:
+```php
+add_action('pv/redirects/changed', static function(array $changes) {
+    $requests = array_column($changes['redirects'], 'request');
+
+    // A setting or a wildcard can affect any page.
+    if ($changes['settings'] !== [] || str_contains(implode($requests), '*')) {
+        my_cache_clear_site();
+        return;
+    }
+
+    foreach ($requests as $request) {
+        my_cache_clear_url(home_url($request));
+    }
+});
+```
+
+With `pv/redirects/rewrite_permalinks` on, pages that link to a redirected post hold its destination too. Use `post_id` to find those pages, or clear the whole site.
+
 ### Filters
 
 #### pv/redirects/destination
@@ -180,7 +222,7 @@ It changes what `get_permalink()` returns on public HTML pages, so it covers cla
 
 - **Keeps the real URL:** the admin, editor, REST API, admin-ajax, feeds, XML sitemaps, and pages viewed with `?action=no-redirect`.
 - **Still goes through the redirect:** links stored as text, such as links typed into content, custom menu URLs, and block-theme navigation links.
-- **Page caches:** cached pages keep the old destination until they expire or are purged, so purge after changing a redirect.
+- **Page caches:** cached pages keep the old destination until they expire or are cleared. Use [`pv/redirects/changed`](#pvredirectschanged) to clear them when a redirect changes.
 
 ## Migration
 
