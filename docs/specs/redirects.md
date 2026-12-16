@@ -55,6 +55,20 @@ redirect manager — CLI-first, no jQuery, wildcard-capable.
   canonicalization cannot preempt us; `template_redirect` fallback redirects by post ID when a
   permalink changed since the last rebuild (permalink drift).
 
+### Permalink rewriting (opt-in)
+
+- Off unless the `pv/redirects/rewrite_permalinks` filter returns true. It is asked once per public
+  HTML page, at `template_include`; the admin, REST, admin-ajax, cron, CLI, feeds, and sitemaps
+  never reach that hook and keep real permalinks, as do `?action=no-redirect` views.
+- When on, `post_link`, `page_link`, `post_type_link`, and `attachment_link` return the URL the
+  redirect would send: same cascade, post-ID fallback, resolved chain, query handling, and
+  `pv/redirects/destination` filter, for every status. `pv/redirects/redirect` does not fire.
+- Left unchanged: permalinks on another host, permalink templates and samples (`$leavename`,
+  `$sample`), and every link when `enabled` is false.
+- The map is read once per site per request and each permalink resolves once, with no added queries.
+  `RedirectMap::rebuild()` turns rewriting off for the rest of the request, so map keys always come
+  from real permalinks.
+
 ### Migration (QPPR → PV)
 
 - WP-CLI only: `wp pv-redirects migrate [--dry-run] [--delete-source] [--skip-quick] [--skip-posts]`.
@@ -109,13 +123,16 @@ redirect manager — CLI-first, no jQuery, wildcard-capable.
   settings mapping, wildcard migration (`tests/MigratorTest.php`)
 - REST contract incl. error taxonomy and permissions (`tests/RestControllerTest.php`)
 - Standalone production class loading and admin manifest dependencies (`tests/ProductionBootstrapTest.php`)
+- Permalink rewriting: off by default, matches the redirect's URL, safe during rebuilds
+  (`tests/PermalinkRewriterTest.php`)
 - Read path performs no DB beyond the single map option (enforced by review + phpstan, per
   `docs/decisions/0002`)
 
 ## Non-goals
 
-- Frontend link rewriting, `rel=nofollow`, new-window behavior, and meta-refresh redirects —
-  dropped from QPPR by decision, warned during migration.
+- Browser-side link rewriting, per-redirect rewrite flags, `rel=nofollow`, new-window behavior, and
+  meta-refresh redirects — dropped from QPPR by decision, warned during migration.
+- Rewriting links stored as text: content, custom menu URLs, block-theme navigation links.
 - Per-rule hit analytics.
 - A custom storage table (revisit at tens of thousands of rules; see ADR-0002).
 
@@ -137,3 +154,4 @@ redirect manager — CLI-first, no jQuery, wildcard-capable.
 
 - [0010: Precompute safe permanent redirect chains](../decisions/0010-precompute-safe-redirect-chains.md)
 - [0011: Manage existing per-post redirects from the PV admin page without adding new ones](../decisions/0011-admin-post-redirect-management.md)
+- [0012: Rewrite permalinks to their destination, server-side and opt-in](../decisions/0012-opt-in-permalink-rewriting.md)

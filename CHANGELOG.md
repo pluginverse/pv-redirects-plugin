@@ -6,6 +6,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Added
+
+- Link redirected pages straight to their destination in menus, page lists, and other permalinks on public pages, saving visitors a request. Off by default; turn it on with the `pv/redirects/rewrite_permalinks` filter.
+
 ## [1.2.0] - 2026-12-08
 
 ### Added

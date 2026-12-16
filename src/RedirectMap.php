@@ -47,6 +47,9 @@ final class RedirectMap {
 	 * @return Map
 	 */
 	public static function rebuild(): array {
+		// Keys must come from real permalinks, never from rewritten ones.
+		PermalinkRewriter::stop();
+
 		$settings  = Settings::all();
 		$case_sensitive = $settings['case_sensitive'];
 		$exact     = [];

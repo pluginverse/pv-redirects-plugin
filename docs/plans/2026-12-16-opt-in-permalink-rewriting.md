@@ -1,7 +1,7 @@
 ---
 title: "Plan: opt-in permalink rewriting"
 description: "Let a site's public pages link straight to a redirect's destination, behind a filter that is off by default."
-status: approved
+status: done
 date: 2026-12-16
 size: bounded
 specs: ["redirects"]

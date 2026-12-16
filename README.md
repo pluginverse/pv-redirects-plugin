@@ -10,6 +10,7 @@ PV Redirects (Pluginverse Redirects) is a WordPress redirect manager built for s
 - **Wildcards**: `*` matches a run of non-slash characters, trailing `/*` matches the entire remaining path, and a destination `*` is replaced with the matched text (`/old/*` → `/new/*`). Exact always beats wildcard.
 - **Status codes 301 / 302 / 307 / 308** per redirect, plus the `?action=no-redirect` bypass (QPPR parity).
 - **Settings**: enabled (kill switch), case-sensitive matching, query-string preservation, default status.
+- **Permalink rewriting** (opt-in, off by default): public pages link straight to the destination instead of through the redirect. Turn it on with the [`pv/redirects/rewrite_permalinks`](#pvredirectsrewrite_permalinks) filter.
 - **WP-components admin**: redirects table + settings under the **PV Redirects** menu, and an editor sidebar panel for per-post redirects. No jQuery anywhere.
 - **REST API** (`pv-redirects/v1`) backing the admin app; every write rebuilds the map.
 - **WP-CLI**: `list`, `create`, `delete`, `match`, `test`, `rebuild`, `migrate` — agent-friendly with `--format=json|csv|table` and dry runs.
@@ -156,7 +157,7 @@ add_action('pv/redirects/redirect', static function(string $request, array $rule
 
 #### pv/redirects/destination
 
-Last-chance filter on the resolved destination URL, right before execution.
+Last-chance filter on the resolved destination URL, right before execution. With `pv/redirects/rewrite_permalinks` on, it also runs for each rewritten link, so compute a URL here and leave logging to `pv/redirects/redirect`.
 
 Example
 ```php
@@ -165,6 +166,21 @@ add_filter('pv/redirects/destination', static function(string $destination, arra
     return str_replace('http://legacy.example.com', 'https://legacy.example.com', $destination);
 }, 10, 3);
 ```
+
+#### pv/redirects/rewrite_permalinks
+
+Return `true` to link redirected pages straight to their destination, which saves visitors a request. Off by default.
+
+Example
+```php
+add_filter('pv/redirects/rewrite_permalinks', '__return_true');
+```
+
+It changes what `get_permalink()` returns on public HTML pages, so it covers classic menus, page lists, post loops, and any theme or plugin code that builds a post's link. Each link goes where the redirect would have sent the visitor, for every status code and rule type.
+
+- **Keeps the real URL:** the admin, editor, REST API, admin-ajax, feeds, XML sitemaps, and pages viewed with `?action=no-redirect`.
+- **Still goes through the redirect:** links stored as text, such as links typed into content, custom menu URLs, and block-theme navigation links.
+- **Page caches:** cached pages keep the old destination until they expire or are purged, so purge after changing a redirect.
 
 ## Migration
 
@@ -191,7 +207,7 @@ From Quick Page/Post Redirect (QPPR):
 | `ppr_override-redirect-type` | `settings.default_status` | `meta` warns and falls back to 301 |
 | `ppr_override-active` | `settings.enabled=false` | Warned: redirects stay disabled until re-enabled |
 
-**Dropped from QPPR by design** — each is counted and reported during migration, never migrated: jQuery link rewriting, `rel=nofollow`, new-window targets, meta-refresh (JS or tag), link-URL rewriting in menus/permalinks, admin pointers, FAQ RSS, redirect columns, and hits counting.
+**Dropped from QPPR by design** — each is counted and reported during migration, never migrated: jQuery link rewriting, `rel=nofollow`, new-window targets, meta-refresh (JS or tag), per-page link rewriting, admin pointers, FAQ RSS, redirect columns, and hits counting. To link straight to destinations across the whole site, use [`pv/redirects/rewrite_permalinks`](#pvredirectsrewrite_permalinks).
 
 ## Tests
 

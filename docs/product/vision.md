@@ -17,7 +17,7 @@ PV Redirects is a fast, CLI-first redirect manager for WordPress. All redirect r
 
 ## What it is not
 
-Not a link-rewriting plugin: it does not rewrite content, menus, permalinks, or `rel`/target attributes — that jQuery-era surface is dropped on purpose ([ADR-0005](../decisions/0005-drop-jquery-era-features.md)). Not an analytics product: no click counting or reporting. Not a multisite-wide redirect network: data is site-scoped, like core. Not a caching or CDN layer: it handles redirects and nothing else.
+Not a link-rewriting plugin: it does not touch content, stored links, or `rel`/target attributes, and it adds no frontend script — that jQuery-era surface is dropped on purpose ([ADR-0005](../decisions/0005-drop-jquery-era-features.md)). The one exception is opt-in: a site can have WordPress build permalinks that skip the redirect ([ADR-0012](../decisions/0012-opt-in-permalink-rewriting.md)). Not an analytics product: no click counting or reporting. Not a multisite-wide redirect network: data is site-scoped, like core. Not a caching or CDN layer: it handles redirects and nothing else.
 
 ## How we know it works
 
