@@ -118,11 +118,7 @@ final class RedirectHandler {
 			return $redirect_url;
 		}
 
-		$url = Matcher::resolveDestination( $match['rule']['resolved_to'] ?? $match['rule']['to'], $match['captures'], home_url() );
-
-		if ( $map['settings']['preserve_qs'] && $query !== '' ) {
-			$url = Matcher::appendQuery( $url, $query );
-		}
+		$url = self::destinationUrl( $map, $query, $match['rule'], $match['captures'] );
 
 		do_action( 'pv/redirects/redirect', $path, $match['rule'] );
 
@@ -174,7 +170,7 @@ final class RedirectHandler {
 	 *
 	 * @return array{rule: ExactRule|WildcardRule, captures: array<string, string>}|null
 	 */
-	private static function matchPath( array $map, string $path, string $query ): ?array {
+	public static function matchPath( array $map, string $path, string $query ): ?array {
 		$case_sensitive = $map['settings']['case_sensitive'];
 		$exact          = $map['exact'];
 
@@ -252,11 +248,7 @@ final class RedirectHandler {
 	 * @param  array<string, string>            $captures
 	 */
 	private static function send( array $map, string $request, string $query, array $rule, array $captures ): void {
-		$url = Matcher::resolveDestination( $rule['resolved_to'] ?? $rule['to'], $captures, home_url() );
-
-		if ( $map['settings']['preserve_qs'] && $query !== '' ) {
-			$url = Matcher::appendQuery( $url, $query );
-		}
+		$url = self::destinationUrl( $map, $query, $rule, $captures );
 
 		do_action( 'pv/redirects/redirect', $request, $rule );
 
@@ -267,8 +259,22 @@ final class RedirectHandler {
 		exit;
 	}
 
+	/**
+	 * Where a matched rule leads, before the `pv/redirects/destination` filter: the resolved
+	 * destination plus the incoming query string when preserve_qs is on.
+	 *
+	 * @param  Map                              $map
+	 * @param  ExactRule|WildcardRule|PostRule  $rule
+	 * @param  array<string, string>            $captures
+	 */
+	public static function destinationUrl( array $map, string $query, array $rule, array $captures ): string {
+		$url = Matcher::resolveDestination( $rule['resolved_to'] ?? $rule['to'], $captures, home_url() );
+
+		return $map['settings']['preserve_qs'] ? Matcher::appendQuery( $url, $query ) : $url;
+	}
+
 	/** A read-only bypass flag is not a form submission. */
-	private static function hasBypassParameter(): bool {
+	public static function hasBypassParameter(): bool {
 		return isset( $_GET['action'] ) && is_string( $_GET['action'] ) && wp_unslash( $_GET['action'] ) === 'no-redirect'; // phpcs:ignore WordPress.Security.NonceVerification.Recommended, WordPress.Security.ValidatedSanitizedInput.InputNotSanitized -- Exact comparison validates this read-only flag.
 	}
 

@@ -60,6 +60,7 @@ function class_autoloader( string $class ): void {
 			Matcher::class         => __DIR__.'/src/Matcher.php',
 			Migrator::class        => __DIR__.'/src/Migrator.php',
 			OptionStore::class     => __DIR__.'/src/OptionStore.php',
+			PermalinkRewriter::class => __DIR__.'/src/PermalinkRewriter.php',
 			PostMetaStore::class   => __DIR__.'/src/PostMetaStore.php',
 			RedirectHandler::class => __DIR__.'/src/RedirectHandler.php',
 			RedirectMap::class     => __DIR__.'/src/RedirectMap.php',
@@ -79,6 +80,9 @@ spl_autoload_register( '\PV\Redirects\class_autoloader' );
 add_action( 'init', '\PV\Redirects\RedirectHandler::init', 1, 0 );
 add_filter( 'redirect_canonical', '\PV\Redirects\RedirectHandler::canonical', 10, 2 );
 add_action( 'template_redirect', '\PV\Redirects\RedirectHandler::templateRedirect', 1, 0 );
+
+// Opt-in permalink rewriting; does nothing unless pv/redirects/rewrite_permalinks returns true.
+add_filter( 'template_include', '\PV\Redirects\PermalinkRewriter::start', 1 );
 
 // Map maintenance: store mutations rebuild internally. The meta hooks catch editor
 // sidebar/REST/programmatic writes that bypass the stores — they debounce to ONE rebuild
