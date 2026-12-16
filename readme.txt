@@ -1,7 +1,7 @@
 === PV Redirects ===
 Tags: redirects, redirect, wildcard, migration, seo
 Requires at least: 6.4
-Tested up to: 7.1
+Tested up to: 7.2
 Requires PHP: 8.2
 Stable tag: 1.2.0
 License: GPL-3.0-or-later
