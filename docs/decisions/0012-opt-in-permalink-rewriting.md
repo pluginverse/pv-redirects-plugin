@@ -33,7 +33,7 @@ This narrows ADR-0005 for server-side permalinks only. The rest of ADR-0005 stan
 - Rewriting starts at `template_include`, after core's own redirects have run. The admin, editor, REST API, admin-ajax, cron, WP-CLI, feeds, and XML sitemaps keep the page's real URL.
 - The map is keyed by real permalinks, so a rebuild must never see rewritten ones. `RedirectMap::rebuild()` switches rewriting off for the rest of that request.
 - `pv/redirects/destination` also runs for rewritten links on opted-in sites, so callbacks should compute a URL and not log. `pv/redirects/redirect` still fires only for real redirects.
-- Full-page caches hold the destination, so a changed redirect shows up in links only once the cached page expires. The old link would have picked the change up at once.
+- Full-page caches hold the destination, so a changed redirect shows up in links only once the cached page expires. The old link would have picked the change up at once. [ADR-0013](0013-announce-redirect-changes.md) adds an event that cache plugins can use to clear those pages.
 - Links stored as text still go through the redirect: links typed into content, custom menu URLs, and block-theme navigation links.
 
 ## Revisit when
