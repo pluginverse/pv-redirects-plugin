@@ -3,7 +3,7 @@ Tags: redirects, redirect, wildcard, migration, seo
 Requires at least: 6.4
 Tested up to: 7.2
 Requires PHP: 8.2
-Stable tag: 1.2.0
+Stable tag: 1.3.0
 License: GPL-3.0-or-later
 License URI: https://www.gnu.org/licenses/gpl-3.0.html
 
@@ -49,6 +49,16 @@ Yes. Use the Redirect panel in the editor for a public post type. By default, ma
 4. Redirect settings.
 
 == Changelog ==
+
+= 1.3.0 =
+Added:
+
+* Link redirected pages straight to their destination in menus, page lists, and other permalinks on public pages, saving visitors a request. Off by default; turn it on with the `pv/redirects/rewrite_permalinks` filter.
+* Announce redirect and settings changes with the `pv/redirects/changed` action, so cache plugins can clear the pages affected.
+
+Changed:
+
+* Confirm compatibility with WordPress 7.2.
 
 = 1.2.0 =
 Added:
