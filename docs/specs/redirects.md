@@ -30,6 +30,16 @@ redirect manager — CLI-first, no jQuery, wildcard-capable.
   (store mutations immediately; meta-key changes debounced to one rebuild at `shutdown`).
   Deletable and rebuildable at any time (`wp pv-redirects rebuild`).
 
+### Change event
+
+- `pv/redirects/changed` fires after a rebuild is stored, only when a redirect's final destination
+  or status, or a setting, differs from the previous map. Every write path rebuilds, so all are
+  covered; a write path that rebuilds once fires once.
+- Payload: `redirects` lists `request`, `post_id` (null for standalone redirects), `before`, and
+  `after` (`{to, status}`, or null when added or removed); `settings` holds changed settings with
+  `before` and `after`. `to` is the end of a resolved chain; wildcards are reported by pattern.
+- The plugin reports facts only and never decides what to purge (ADR-0013).
+
 ### Matching and execution
 
 - Hook `init` priority 1 (before the query, so 404-bound requests still redirect), skipped for
@@ -123,6 +133,7 @@ redirect manager — CLI-first, no jQuery, wildcard-capable.
   settings mapping, wildcard migration (`tests/MigratorTest.php`)
 - REST contract incl. error taxonomy and permissions (`tests/RestControllerTest.php`)
 - Standalone production class loading and admin manifest dependencies (`tests/ProductionBootstrapTest.php`)
+- Change event: one event per real change, with its payload (`tests/RedirectChangeEventTest.php`)
 - Permalink rewriting: off by default, matches the redirect's URL, safe during rebuilds
   (`tests/PermalinkRewriterTest.php`)
 - Read path performs no DB beyond the single map option (enforced by review + phpstan, per
@@ -155,3 +166,4 @@ redirect manager — CLI-first, no jQuery, wildcard-capable.
 - [0010: Precompute safe permanent redirect chains](../decisions/0010-precompute-safe-redirect-chains.md)
 - [0011: Manage existing per-post redirects from the PV admin page without adding new ones](../decisions/0011-admin-post-redirect-management.md)
 - [0012: Rewrite permalinks to their destination, server-side and opt-in](../decisions/0012-opt-in-permalink-rewriting.md)
+- [0013: Announce redirect changes as facts and leave cache clearing to listeners](../decisions/0013-announce-redirect-changes.md)

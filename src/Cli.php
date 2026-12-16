@@ -20,9 +20,7 @@ use function is_scalar;
 use function is_string;
 use function wp_parse_url;
 use function preg_match;
-use function preg_replace;
 use function sprintf;
-use function str_ends_with;
 use function str_starts_with;
 use function strtolower;
 use function strpos;
@@ -238,7 +236,7 @@ final class Cli {
 
 		foreach ( $map['wildcards'] as $rule ) {
 			$items[] = [
-				'request'     => self::wildcardPattern( $rule['regex'] ),
+				'request'     => Matcher::wildcardPattern( $rule['regex'] ),
 				'destination' => $rule['to'],
 				'status'      => $rule['status'],
 				'type'        => 'wildcard',
@@ -591,27 +589,5 @@ final class Cli {
 		}
 
 		return $value ? __( 'on', 'pv-redirects' ) : __( 'off', 'pv-redirects' );
-	}
-
-	/**
-	 * Reverse Matcher::compileWildcard's output back into the user-facing pattern ('#^/'
-	 * … '$#' wrapper stripped, named captures back to '*', preg_quote escapes undone) for
-	 * display. The map stores the compiled regex only, so this is reconstruction —
-	 * faithful for the shapes compileWildcard produces.
-	 *
-	 * @param string $regex Compiled wildcard regex.
-	 */
-	private static function wildcardPattern( string $regex ): string {
-		$pattern = str_starts_with( $regex, '#^/' ) && str_ends_with( $regex, '$#' )
-			? '/'.substr( $regex, 3, -2 )
-			: $regex;
-
-		$pattern = (string) preg_replace( '/\(\?P<rest>\.\+\)/', '*', $pattern );
-
-		$pattern = (string) preg_replace( '/\(\?P<s\d+>\[\^\/\]\+\)/', '*', $pattern );
-
-		// preg_quote escapes literal characters in pattern segments ('old-blog' becomes
-		// 'old\-blog'); undo those escapes for display.
-		return (string) preg_replace( '~\\\\([.+*?\[\]^$(){}=!<>|:\-#])~', '$1', $pattern );
 	}
 }
