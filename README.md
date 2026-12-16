@@ -188,12 +188,13 @@ add_action('pv/redirects/changed', static function(array $changes) {
     }
 
     foreach ($requests as $request) {
-        my_cache_clear_url(home_url($request));
+        my_cache_clear_url(home_url(trailingslashit($request)));
+        my_cache_clear_url(home_url(untrailingslashit($request)));
     }
 });
 ```
 
-With `pv/redirects/rewrite_permalinks` on, pages that link to a redirected post hold its destination too. Use `post_id` to find those pages, or clear the whole site.
+With `pv/redirects/rewrite_permalinks` on, pages that link to a redirected post hold its destination too. Use `post_id` to find those pages, or clear the whole site. A standalone redirect has no `post_id`, but `url_to_postid(home_url($request))` returns the post at that path if there is one.
 
 ### Filters
 
@@ -249,7 +250,7 @@ From Quick Page/Post Redirect (QPPR):
 | `ppr_override-redirect-type` | `settings.default_status` | `meta` warns and falls back to 301 |
 | `ppr_override-active` | `settings.enabled=false` | Warned: redirects stay disabled until re-enabled |
 
-**Dropped from QPPR by design** — each is counted and reported during migration, never migrated: jQuery link rewriting, `rel=nofollow`, new-window targets, meta-refresh (JS or tag), per-page link rewriting, admin pointers, FAQ RSS, redirect columns, and hits counting. To link straight to destinations across the whole site, use [`pv/redirects/rewrite_permalinks`](#pvredirectsrewrite_permalinks).
+**Dropped from QPPR by design** — each is counted and reported during migration, never migrated: jQuery link rewriting, `rel=nofollow`, new-window targets, meta-refresh (JS or tag), per-page link rewriting, admin pointers, FAQ RSS, redirect columns, and hits counting. To have permalinks on public pages link straight to destinations, use [`pv/redirects/rewrite_permalinks`](#pvredirectsrewrite_permalinks).
 
 ## Tests
 

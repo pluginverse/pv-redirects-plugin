@@ -82,7 +82,8 @@ add_filter( 'redirect_canonical', '\PV\Redirects\RedirectHandler::canonical', 10
 add_action( 'template_redirect', '\PV\Redirects\RedirectHandler::templateRedirect', 1, 0 );
 
 // Opt-in permalink rewriting; does nothing unless pv/redirects/rewrite_permalinks returns true.
-add_filter( 'template_include', '\PV\Redirects\PermalinkRewriter::start', 1 );
+// Last, so callbacks that answer the request themselves (exports, custom sitemaps) keep real links.
+add_filter( 'template_include', '\PV\Redirects\PermalinkRewriter::start', PHP_INT_MAX );
 
 // Map maintenance: store mutations rebuild internally. The meta hooks catch editor
 // sidebar/REST/programmatic writes that bypass the stores — they debounce to ONE rebuild

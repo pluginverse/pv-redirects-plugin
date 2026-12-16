@@ -7,13 +7,16 @@ use WP_Post;
 use function add_filter;
 use function apply_filters;
 use function explode;
+use function get_attachment_link;
 use function get_current_blog_id;
 use function home_url;
 use function in_array;
 use function is_int;
 use function is_string;
 use function remove_filter;
-use function wp_parse_url;
+use function set_url_scheme;
+use function str_contains;
+use function str_starts_with;
 
 /**
  * Opt-in permalink rewriting (docs/decisions/0012): on public HTML pages, a link to a
@@ -24,9 +27,12 @@ use function wp_parse_url;
  */
 final class PermalinkRewriter {
 
-	private const LINK_FILTERS = [ 'post_link', 'page_link', 'post_type_link', 'attachment_link' ];
-
-	private const CALLBACK = '\PV\Redirects\PermalinkRewriter::rewrite';
+	private const LINK_FILTERS = [
+		'post_link'       => '\PV\Redirects\PermalinkRewriter::rewrite',
+		'page_link'       => '\PV\Redirects\PermalinkRewriter::rewrite',
+		'post_type_link'  => '\PV\Redirects\PermalinkRewriter::rewrite',
+		'attachment_link' => '\PV\Redirects\PermalinkRewriter::rewriteAttachment',
+	];
 
 	/**
 	 * The map per blog ID, so switch_to_blog() reads the right site's rules. Kept because
@@ -37,11 +43,14 @@ final class PermalinkRewriter {
 	private static array $maps = [];
 
 	/**
-	 * Finished links by original permalink.
+	 * Finished links by blog ID and original permalink.
 	 *
-	 * @var array<string, string>
+	 * @var array<int, array<string, string>>
 	 */
 	private static array $links = [];
+
+	/** True while an attachment's real permalink is being built. */
+	private static bool $paused = false;
 
 	/**
 	 * `template_include` filter, used as the "a public HTML page is about to render" signal.
@@ -50,9 +59,9 @@ final class PermalinkRewriter {
 	 */
 	public static function start( mixed $template ): mixed {
 		if ( ! RedirectHandler::hasBypassParameter() && (bool) apply_filters( 'pv/redirects/rewrite_permalinks', false ) ) {
-			foreach ( self::LINK_FILTERS as $link_filter ) {
+			foreach ( self::LINK_FILTERS as $link_filter => $callback ) {
 				// Last, so it sees the finished permalink — the one the map is keyed by.
-				add_filter( $link_filter, self::CALLBACK, PHP_INT_MAX, 4 );
+				add_filter( $link_filter, $callback, PHP_INT_MAX, 4 );
 			}
 		}
 
@@ -64,8 +73,8 @@ final class PermalinkRewriter {
 	 * this: keys built from rewritten permalinks would be destinations.
 	 */
 	public static function stop(): void {
-		foreach ( self::LINK_FILTERS as $link_filter ) {
-			remove_filter( $link_filter, self::CALLBACK, PHP_INT_MAX );
+		foreach ( self::LINK_FILTERS as $link_filter => $callback ) {
+			remove_filter( $link_filter, $callback, PHP_INT_MAX );
 		}
 
 		self::$maps  = [];
@@ -82,23 +91,51 @@ final class PermalinkRewriter {
 	 *                                   template or preview, not a link to follow.
 	 */
 	public static function rewrite( mixed $permalink, mixed $post = 0, mixed ...$template_flags ): mixed {
-		if ( ! is_string( $permalink ) || $permalink === '' || in_array( true, $template_flags, true ) ) {
+		if ( self::$paused || ! is_string( $permalink ) || $permalink === '' || in_array( true, $template_flags, true ) ) {
 			return $permalink;
 		}
 
-		if ( ! isset( self::$links[$permalink] ) ) {
-			// Stored before resolving: a pv/redirects/destination callback that asks for this
-			// permalink gets the real one instead of recursing.
-			self::$links[$permalink] = $permalink;
-			self::$links[$permalink] = self::resolve( $permalink, $post instanceof WP_Post ? $post->ID : $post );
+		// page_link and attachment_link do not pass $leavename, so look for its placeholders.
+		if ( str_contains( $permalink, '%pagename%' ) || str_contains( $permalink, '%postname%' ) ) {
+			return $permalink;
 		}
 
-		return self::$links[$permalink];
+		$blog_id = get_current_blog_id();
+
+		if ( ! isset( self::$links[$blog_id][$permalink] ) ) {
+			// Stored before resolving: a pv/redirects/destination callback that asks for this
+			// permalink gets the real one instead of recursing.
+			self::$links[$blog_id][$permalink] = $permalink;
+			self::$links[$blog_id][$permalink] = self::resolve( $permalink, $post instanceof WP_Post ? $post->ID : $post );
+		}
+
+		return self::$links[$blog_id][$permalink];
+	}
+
+	/**
+	 * `attachment_link` filter. WordPress builds this link by extending the parent post's
+	 * permalink, which is already a destination when the parent redirects. Build it again
+	 * from the real one first.
+	 */
+	public static function rewriteAttachment( mixed $permalink, mixed $attachment_id = 0 ): mixed {
+		if ( self::$paused || ! is_string( $permalink ) || ! is_int( $attachment_id ) ) {
+			return $permalink;
+		}
+
+		self::$paused = true;
+
+		try {
+			$permalink = get_attachment_link( $attachment_id, str_contains( $permalink, '%postname%' ) );
+		} finally {
+			self::$paused = false;
+		}
+
+		return self::rewrite( $permalink, $attachment_id );
 	}
 
 	private static function resolve( string $permalink, mixed $post_id ): string {
-		// The map is keyed by path alone, so another host's URL could match by accident.
-		if ( wp_parse_url( $permalink, PHP_URL_HOST ) !== wp_parse_url( home_url(), PHP_URL_HOST ) ) {
+		// The map is keyed by path alone, so a URL outside this site could match by accident.
+		if ( ! str_starts_with( set_url_scheme( $permalink ), set_url_scheme( home_url( '/' ) ) ) ) {
 			return $permalink;
 		}
 
