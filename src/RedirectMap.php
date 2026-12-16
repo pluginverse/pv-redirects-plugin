@@ -139,7 +139,8 @@ final class RedirectMap {
 
 		do_action( 'pv/redirects/map_rebuilt', $map );
 
-		$changes = self::changes( $previous, $map );
+		// Compare what is stored, not what was built: a failed write changes nothing.
+		$changes = self::changes( $previous, self::getShape() );
 
 		if ( $changes['redirects'] !== [] || $changes['settings'] !== [] ) {
 			do_action( 'pv/redirects/changed', $changes );
@@ -153,12 +154,12 @@ final class RedirectMap {
 	 * status differs, and settings whose value differs.
 	 *
 	 * @param  Map|array{v: 0}  $before
-	 * @param  Map              $after
+	 * @param  Map|array{v: 0}  $after
 	 *
 	 * @return Changes
 	 */
 	private static function changes( array $before, array $after ): array {
-		$rules_before = $before['v'] === 0 ? [] : self::effectiveRules( $before );
+		$rules_before = self::effectiveRules( $before );
 		$rules_after  = self::effectiveRules( $after );
 		$redirects    = [];
 
@@ -180,9 +181,11 @@ final class RedirectMap {
 
 		$settings = [];
 
-		foreach ( $before['v'] === 0 ? [] : $before['settings'] as $name => $value ) {
-			if ( $value !== $after['settings'][$name] ) {
-				$settings[$name] = [ 'before' => $value, 'after' => $after['settings'][$name] ];
+		if ( $before['v'] !== 0 && $after['v'] !== 0 ) {
+			foreach ( $before['settings'] as $name => $value ) {
+				if ( $value !== $after['settings'][$name] ) {
+					$settings[$name] = [ 'before' => $value, 'after' => $after['settings'][$name] ];
+				}
 			}
 		}
 
@@ -193,14 +196,21 @@ final class RedirectMap {
 	 * Every exact and wildcard rule reduced to where it finally leads. Keyed by exact key or
 	 * compiled regex: two wildcard patterns can read the same but match differently.
 	 *
-	 * @param  Map  $map
+	 * @param  Map|array{v: 0}  $map
 	 *
 	 * @return array<string, array{request: string, post_id: int|null, rule: EffectiveRule}>
 	 */
 	private static function effectiveRules( array $map ): array {
 		$rules = [];
 
+		if ( $map['v'] === 0 ) {
+			return $rules;
+		}
+
 		foreach ( $map['exact'] as $key => $rule ) {
+			// Version 1 maps kept the case of query strings but matched them without it.
+			$key = Matcher::normalizeExactKey( $key, $map['settings']['case_sensitive'] );
+
 			$rules[$key] = [
 				'request' => $key,
 				'post_id' => $rule['id'] ?? null,

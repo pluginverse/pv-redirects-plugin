@@ -68,13 +68,14 @@ redirect manager — CLI-first, no jQuery, wildcard-capable.
 ### Permalink rewriting (opt-in)
 
 - Off unless the `pv/redirects/rewrite_permalinks` filter returns true. It is asked once per public
-  HTML page, at `template_include`; the admin, REST, admin-ajax, cron, CLI, feeds, and sitemaps
+  HTML page, at the end of `template_include`; the admin, REST, admin-ajax, cron, CLI, feeds, and sitemaps
   never reach that hook and keep real permalinks, as do `?action=no-redirect` views.
 - When on, `post_link`, `page_link`, `post_type_link`, and `attachment_link` return the URL the
   redirect would send: same cascade, post-ID fallback, resolved chain, query handling, and
   `pv/redirects/destination` filter, for every status. `pv/redirects/redirect` does not fire.
-- Left unchanged: permalinks on another host, permalink templates and samples (`$leavename`,
-  `$sample`), and every link when `enabled` is false.
+- Left unchanged: permalinks outside this site's home URL, permalink templates and samples
+  (`$leavename`, `$sample`), and every link when `enabled` is false. An attachment under a redirected
+  post keeps its real link unless the attachment itself redirects.
 - The map is read once per site per request and each permalink resolves once, with no added queries.
   `RedirectMap::rebuild()` turns rewriting off for the rest of the request, so map keys always come
   from real permalinks.

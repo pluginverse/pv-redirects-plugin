@@ -124,7 +124,7 @@ final class Matcher {
 
 		// preg_quote escapes literal characters in pattern segments ('old-blog' becomes
 		// 'old\-blog'); undo those escapes for display.
-		return (string) preg_replace( '~\\\\([.+*?\[\]^$(){}=!<>|:\-#])~', '$1', $pattern );
+		return (string) preg_replace( '~\\\\([.+*?\[\]^$(){}=!<>|:\-#\\\\])~', '$1', $pattern );
 	}
 
 	/**

@@ -67,6 +67,8 @@ Runner-up: `template_redirect` with a check per request type. It lost because it
 - [status] Rewrite every status, not just 301 — the link is built per page view, so a temporary redirect is still honored while it lasts — cost if wrong: low, one condition.
 - [scope] Match standalone and wildcard rules too, not just per-post ones — a standalone rule beats a post's own redirect, so using the post index alone could link somewhere the redirect would not go — cost if wrong: low.
 - [rebuild] Stop rewriting for the rest of the request instead of pausing — later links keep their real URL, which still works, and there is no state to restore — cost if wrong: low.
+- [priority] Start at the end of `template_include`, not the beginning — a callback that answers the request itself, such as an export, then keeps real links; one that renders a page itself only keeps the hop — cost if wrong: low, one number.
+- [attachments] Rebuild an attachment's link from its parent's real permalink before resolving — WordPress extends the parent's link, which is a destination when the parent redirects — cost if wrong: medium, broken links.
 - [feeds] Feeds keep real URLs — readers use them to identify entries — cost if wrong: low, one extra hop.
 
 ## Deferred

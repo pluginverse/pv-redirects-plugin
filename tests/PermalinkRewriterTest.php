@@ -11,6 +11,7 @@ use PV\Redirects\Settings;
 use function add_action;
 use function add_filter;
 use function apply_filters;
+use function get_option;
 use function get_permalink;
 use function has_filter;
 use function home_url;
@@ -19,6 +20,7 @@ use function remove_action;
 use function remove_all_filters;
 use function remove_filter;
 use function unregister_post_type;
+use function update_option;
 use function wp_list_pages;
 
 /**
@@ -27,8 +29,6 @@ use function wp_list_pages;
  * wiring in pv-redirects.php is covered too.
  */
 final class PermalinkRewriterTest extends TestCase {
-
-	private const LINK_FILTERS = [ 'post_link', 'page_link', 'post_type_link', 'attachment_link' ];
 
 	protected function setUp(): void {
 		parent::setUp();
@@ -57,13 +57,7 @@ final class PermalinkRewriterTest extends TestCase {
 	}
 
 	private static function isRewriting(): bool {
-		foreach ( self::LINK_FILTERS as $link_filter ) {
-			if ( has_filter( $link_filter, '\PV\Redirects\PermalinkRewriter::rewrite' ) !== false ) {
-				return true;
-			}
-		}
-
-		return false;
+		return has_filter( 'post_link', '\PV\Redirects\PermalinkRewriter::rewrite' ) !== false;
 	}
 
 	private static function redirectedPost( string $slug, string $to, int $status = 301, string $post_type = 'post' ): int {
@@ -115,6 +109,21 @@ final class PermalinkRewriterTest extends TestCase {
 		} finally {
 			unregister_post_type( 'pv_book' );
 		}
+	}
+
+	public function testAttachmentsOfARedirectedPostKeepTheirOwnLinks(): void {
+		$parent_id     = self::redirectedPost( 'old-parent', 'https://ext.example/landing' );
+		$plain_id      = self::factory()->attachment->create( [ 'post_name' => 'photo', 'post_parent' => $parent_id ] );
+		$redirected_id = self::factory()->attachment->create( [ 'post_name' => 'moved', 'post_parent' => $parent_id ] );
+		OptionStore::set( '/old-parent/moved/', '/new-file/', 301 );
+
+		self::optIn();
+		self::render();
+
+		static::assertSame( 'https://ext.example/landing', get_permalink( $parent_id ) );
+		static::assertSame( home_url( '/old-parent/photo/' ), get_permalink( $plain_id ) );
+		static::assertSame( home_url( '/new-file/' ), get_permalink( $redirected_id ) );
+		static::assertSame( home_url( '/old-parent/%postname%/' ), get_permalink( $plain_id, true ) );
 	}
 
 	public function testPageListsLinkToTheDestination(): void {
@@ -258,7 +267,26 @@ final class PermalinkRewriterTest extends TestCase {
 		self::render();
 
 		static::assertSame( home_url( '/%postname%/' ), get_permalink( $post_id, true ) );
+		static::assertSame( home_url( '/%pagename%/' ), get_permalink( $page_id, true ) );
 		static::assertSame( home_url( '/old-page/' ), apply_filters( 'page_link', home_url( '/old-page/' ), $page_id, true ) );
+	}
+
+	public function testPermalinkOutsideASubdirectoryHomeIsUntouched(): void {
+		$home = get_option( 'home' );
+		update_option( 'home', 'http://localhost/blog' );
+
+		try {
+			OptionStore::set( '/old/', '/new/', 301 );
+			OptionStore::set( '/*', '/caught/', 301 );
+			self::optIn();
+			self::render();
+
+			static::assertSame( 'http://localhost/blog/new/', apply_filters( 'post_link', 'http://localhost/blog/old/', 0, false ) );
+			static::assertSame( 'http://localhost/old/', apply_filters( 'post_link', 'http://localhost/old/', 0, false ) );
+			static::assertSame( 'http://localhost/blog-archive/old/', apply_filters( 'post_link', 'http://localhost/blog-archive/old/', 0, false ) );
+		} finally {
+			update_option( 'home', $home );
+		}
 	}
 
 	public function testPermalinkOnAnotherHostIsUntouched(): void {

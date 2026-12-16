@@ -8,7 +8,10 @@ use PV\Redirects\RedirectMap;
 use PV\Redirects\Settings;
 
 use function add_action;
+use function add_filter;
 use function remove_action;
+use function remove_filter;
+use function update_option;
 use function update_post_meta;
 
 /**
@@ -139,6 +142,32 @@ final class RedirectChangeEventTest extends TestCase {
 		RedirectMap::rebuild();
 		OptionStore::set( '/old/', '/a/', 301 );
 
+		static::assertSame( [], $this->events );
+	}
+
+	public function testStaysQuietWhenTheMapCannotBeStored(): void {
+		$keep_old_map = static fn ( mixed $new, mixed $old ): mixed => $old;
+		add_filter( 'pre_update_option_pv_redirects_map', $keep_old_map, 10, 2 );
+
+		try {
+			OptionStore::set( '/old/', '/a/', 301 );
+			static::assertSame( [], $this->events );
+		} finally {
+			remove_filter( 'pre_update_option_pv_redirects_map', $keep_old_map );
+		}
+
+		RedirectMap::rebuild();
+
+		static::assertCount( 1, $this->events, 'The next successful rebuild announces the change' );
+	}
+
+	public function testUpgradingAnOldMapWithMixedCaseQueriesIsNotAChange(): void {
+		update_option( 'pv_redirects', [ '/old/?Foo=Bar' => [ 'to' => '/new/', 'status' => 301 ] ] );
+		$this->seedMap( self::makeMap( [ '/old/?Foo=Bar' => [ 'to' => '/new/', 'status' => 301, 'src' => 'o' ] ] ) );
+
+		RedirectMap::upgrade();
+
+		static::assertArrayHasKey( '/old/?foo=bar', RedirectMap::get()['exact'] );
 		static::assertSame( [], $this->events );
 	}
 

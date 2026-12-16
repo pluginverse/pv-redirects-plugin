@@ -464,7 +464,7 @@ final class Migrator {
 		if ( $droppedFeatures > 0 ) {
 			$warnings[] = sprintf(
 				/* translators: %d: number of posts. */
-				__( '%1$d post redirect(s) used link features that are not migrated (new window, nofollow, or link rewriting). To link straight to destinations across the whole site, use the pv/redirects/rewrite_permalinks filter.', 'pv-redirects' ),
+				__( '%1$d post redirect(s) used link features that are not migrated (new window, nofollow, or link rewriting). To have permalinks on public pages link straight to destinations, use the pv/redirects/rewrite_permalinks filter.', 'pv-redirects' ),
 				$droppedFeatures
 			);
 		}

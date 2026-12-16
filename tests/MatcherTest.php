@@ -150,4 +150,10 @@ final class MatcherTest extends TestCase {
 	public function testAppendQuery( string $destination, string $query_string, string $expected ): void {
 		static::assertSame( $expected, Matcher::appendQuery( $destination, $query_string ) );
 	}
+
+	public function testWildcardPatternReversesCompilation(): void {
+		foreach ( [ '/old-blog/*', '/a.b/*-guide', '/*/*-guide', '/back\\slash/*' ] as $pattern ) {
+			static::assertSame( $pattern, Matcher::wildcardPattern( Matcher::compileWildcard( $pattern ) ) );
+		}
+	}
 }
