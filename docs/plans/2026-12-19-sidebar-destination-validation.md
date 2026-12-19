@@ -1,7 +1,7 @@
 ---
 title: "Plan: Preserve and validate sidebar destinations"
 description: "Save editor destinations without URL rewriting and share scheme validation across redirect writers."
-status: in-progress
+status: done
 date: 2026-12-19
 size: bounded
 specs: ["redirects"]
@@ -47,6 +47,9 @@ Extend that existing validator with a case-insensitive scheme check against
 `wp_allowed_protocols()`, using the same `wp_parse_url` scheme detection as the matcher.
 `OptionStore::set`, `PostMetaStore::set`, and both manager REST mutation paths already call
 this validator. Keep current controls and byte-length checks; reject rather than sanitize.
+The QPPR migrator writes in bulk without store mutators; call the same validator before
+planning either kind of new import, warn on rejection, and retain rejected source rows even
+with `--delete-source`. Dry runs must make the same validation decisions as real runs.
 
 Output audit: `wp_redirect()` calls `wp_sanitize_redirect()`, which strips unsafe header
 characters but does not enforce a scheme allowlist. `PermalinkRewriter` returns a raw URL;
@@ -78,7 +81,8 @@ schema-only limits (cannot reuse the canonical validator or guarantee pre-write 
 1. Add failing REST-meta tests in `tests/AdminTest.php`, with writer-parity tests in the
    existing REST and store test classes. Exercise resolution and unchanged data on failure.
 2. Fix meta registration and REST validation in `src/Admin.php`, extend destination
-   validation in `src/OptionStore.php`, and update manager REST errors.
+   validation in `src/OptionStore.php`, and update manager REST errors. Cover bulk imports
+   in `src/Migrator.php` and `tests/MigratorTest.php` so they cannot bypass the shared rule.
 3. Correct destination help text in the sidebar and both manager modals; rebuild `build/`.
 4. Update the spec and changelog, run the required checks, review the final diff, and commit
    the complete change as `fix(redirects): preserve and validate editor destinations`.
@@ -92,7 +96,23 @@ schema-only limits (cannot reuse the canonical validator or guarantee pre-write 
   site configuration.
 - [test environment] Use `WP_ENV_PORT=18988` and `WP_ENV_TESTS_PORT=18989` because another
   environment owns port 8888; cost if wrong: low, no repository configuration changes.
+- [migration] Source inspection found that bulk imports bypass both store mutators. Apply the
+  requested writer-wide validation before new imports, without altering existing PV records;
+  cost if wrong: low, rejected QPPR rows remain available for review.
 
 ## Deferred
 
 - The optional single-label-host notice requires a separate user request and approval.
+
+## Validation
+
+- Before the fix: 84 targeted cases produced 47 failures, including
+  `services/implants/` becoming `http://services/implants/`, `123` becoming `http://123`,
+  and invalid editor input returning 200 instead of 400. The fixture re-registers meta
+  after WordPress's test teardown and resets cached REST schemas between tests.
+- Before migration validation: all 10 invalid-destination cases failed because the dry run
+  incorrectly counted rejected destinations as imports.
+- After the fix: `composer test` passed with 331 tests and 1727 assertions;
+  `composer phpstan` reported no errors; `npm run lint` and `npm run build` exited 0.
+- The build uses the locked dependency versions; generated bundles and asset manifests are
+  included. `git diff --check` passed. Version metadata remains at 1.3.0.

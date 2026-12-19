@@ -97,6 +97,22 @@ final class PostMetaStoreTest extends TestCase {
 		PostMetaStore::set( $post_id, "/bad\r\nHeader: x", 301, true );
 	}
 
+	/** @dataProvider \PV\Redirects\Tests\AdminTest::unsupportedSchemeProvider */
+	public function testSetRejectsUnsupportedDestinationScheme( string $destination ): void {
+		$post_id = self::factory()->post->create();
+		$this->expectException( InvalidArgumentException::class );
+		$this->expectExceptionMessage( 'scheme' );
+
+		PostMetaStore::set( $post_id, $destination, 301, true );
+	}
+
+	/** @dataProvider \PV\Redirects\Tests\AdminTest::acceptedDestinationProvider */
+	public function testSetPreservesAcceptedDestination( string $destination ): void {
+		$post_id = self::factory()->post->create( [ 'post_type' => 'page' ] );
+		PostMetaStore::set( $post_id, $destination, 301, true );
+		static::assertSame( $destination, PostMetaStore::get( $post_id )['to'] );
+	}
+
 	public function testDeleteRemovesAllMetaKeys(): void {
 		$post_id = self::factory()->post->create();
 

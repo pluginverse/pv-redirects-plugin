@@ -2,7 +2,10 @@
 
 namespace PV\Redirects;
 
+use WP_Error;
+
 use function __;
+use function add_filter;
 use function add_menu_page;
 use function apply_filters;
 use function current_user_can;
@@ -12,6 +15,7 @@ use function filemtime;
 use function get_current_screen;
 use function get_post_types;
 use function in_array;
+use function is_array;
 use function printf;
 use function register_post_meta;
 use function wp_add_inline_script;
@@ -82,6 +86,8 @@ final class Admin {
 		);
 
 		foreach ( get_post_types( [ 'public' => true ], 'names' ) as $post_type ) {
+			add_filter( "rest_{$post_type}_item_schema", '\PV\Redirects\Admin::redirectMetaSchema' );
+
 			register_post_meta(
 				$post_type,
 				PostMetaStore::META_TO,
@@ -89,7 +95,6 @@ final class Admin {
 					'type'              => 'string',
 					'single'            => true,
 					'show_in_rest'      => true,
-					'sanitize_callback' => 'esc_url_raw',
 					'auth_callback'     => $auth_callback,
 				]
 			);
@@ -124,6 +129,34 @@ final class Admin {
 				]
 			);
 		}
+	}
+
+	/**
+	 * register_post_meta() does not support validate_callback. Install it on REST's
+	 * actual meta argument so invalid destinations fail before the post controller writes.
+	 *
+	 * @param array{properties: array{meta?: array{arg_options: array<string, mixed>, ...}, ...}, ...} $schema
+	 * @return array{properties: array{meta?: array{arg_options: array<string, mixed>, ...}, ...}, ...}
+	 */
+	public static function redirectMetaSchema( array $schema ): array {
+		if ( isset( $schema['properties']['meta'] ) ) {
+			$schema['properties']['meta']['arg_options']['validate_callback'] = '\PV\Redirects\Admin::validateRedirectMeta';
+		}
+
+		return $schema;
+	}
+
+	/** REST meta validation: retain core's array check and null/reset semantics. */
+	public static function validateRedirectMeta( mixed $meta ): bool|WP_Error {
+		if ( ! is_array( $meta ) ) {
+			return false;
+		}
+
+		if ( ! isset( $meta[PostMetaStore::META_TO] ) ) {
+			return true;
+		}
+
+		return RestController::validateDestination( $meta[PostMetaStore::META_TO] );
 	}
 
 	/**

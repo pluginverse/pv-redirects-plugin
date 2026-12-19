@@ -14,9 +14,12 @@ use function preg_match;
 use function sprintf;
 use function str_starts_with;
 use function strlen;
+use function strtolower;
 use function substr_count;
 use function trim;
 use function update_option;
+use function wp_allowed_protocols;
+use function wp_parse_url;
 
 /**
  * Canonical storage for quick redirects: option `pv_redirects` (autoload yes), keyed by the
@@ -123,11 +126,11 @@ final class OptionStore {
 	}
 
 	/**
-	 * Reject destinations carrying control characters or longer than 2048 characters:
-	 * either would break the Location header or the admin UI's anchor rendering.
+	 * Validate without rewriting paths or numeric IDs. Header sanitization alone does not
+	 * reject unsafe schemes; retain WordPress's URL protocol policy across every writer.
 	 *
 	 * @throws InvalidArgumentException When the destination carries control characters
-	 *                                  or is too long.
+	 *                                  or is too long, or uses an unsupported scheme.
 	 */
 	public static function assertValidDestination( string $to ): void {
 		if ( preg_match( '#[\x00-\x1F\x7F]#', $to ) === 1 ) {
@@ -138,6 +141,12 @@ final class OptionStore {
 			throw new InvalidArgumentException(
 				sprintf( 'Invalid redirect destination; it is longer than %d characters.', self::MAX_DESTINATION_LENGTH ) // phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- Exception text is handled at its output boundary.
 			);
+		}
+
+		$scheme = wp_parse_url( $to, PHP_URL_SCHEME );
+
+		if ( is_string( $scheme ) && ! in_array( strtolower( $scheme ), wp_allowed_protocols(), true ) ) {
+			throw new InvalidArgumentException( 'Invalid redirect destination; unsupported URL scheme.' );
 		}
 	}
 

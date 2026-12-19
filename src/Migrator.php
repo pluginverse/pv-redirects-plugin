@@ -2,6 +2,7 @@
 
 namespace PV\Redirects;
 
+use InvalidArgumentException;
 use WP_Query;
 
 use function __;
@@ -241,6 +242,14 @@ final class Migrator {
 						continue;
 					}
 
+					try {
+						OptionStore::assertValidDestination( $value );
+					} catch ( InvalidArgumentException ) {
+						/* translators: %s: quick redirect request key. */
+						$warnings[] = sprintf( __( 'Skipped quick redirect "%s": invalid destination — review it in QPPR.', 'pv-redirects' ), $key );
+						continue;
+					}
+
 					$pendingOptionRows[$request] = [ 'to' => $value, 'status' => $quickStatus ];
 
 					++$quick['migrated'];
@@ -392,6 +401,14 @@ final class Migrator {
 			if ( is_string( $existing ) && $existing !== '' ) {
 				++$posts['skipped_existing'];
 				$deletePostIds[] = $post_id;
+				continue;
+			}
+
+			try {
+				OptionStore::assertValidDestination( $url );
+			} catch ( InvalidArgumentException ) {
+				/* translators: %d: WordPress post ID. */
+				$warnings[] = sprintf( __( 'Skipped redirect on post %d: invalid destination — review it in QPPR.', 'pv-redirects' ), $post_id );
 				continue;
 			}
 

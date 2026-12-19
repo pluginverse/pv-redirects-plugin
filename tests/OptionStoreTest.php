@@ -79,6 +79,20 @@ final class OptionStoreTest extends TestCase {
 		OptionStore::set( '/x/', '/'.str_repeat( 'a', 2048 ), 301 );
 	}
 
+	/** @dataProvider \PV\Redirects\Tests\AdminTest::unsupportedSchemeProvider */
+	public function testSetRejectsUnsupportedDestinationScheme( string $destination ): void {
+		$this->expectException( InvalidArgumentException::class );
+		$this->expectExceptionMessage( 'scheme' );
+
+		OptionStore::set( '/scheme/', $destination, 301 );
+	}
+
+	/** @dataProvider \PV\Redirects\Tests\AdminTest::acceptedDestinationProvider */
+	public function testSetPreservesAcceptedDestination( string $destination ): void {
+		OptionStore::set( '/accepted/', $destination, 301 );
+		static::assertSame( $destination, OptionStore::get( '/accepted/' )['to'] );
+	}
+
 	public function testDeleteMissingReturnsFalse(): void {
 		static::assertFalse( OptionStore::delete( '/missing/' ) );
 		static::assertFalse( OptionStore::delete( 'missing' ) );

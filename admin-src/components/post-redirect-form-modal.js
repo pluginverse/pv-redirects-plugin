@@ -152,7 +152,7 @@ export default function PostRedirectFormModal( {
 				<TextControl
 					label={ __( 'Destination', 'pv-redirects' ) }
 					help={ __(
-						'Absolute URL, or a path on this site starting with /.',
+						'Absolute URL, a path on this site (with or without a leading /), or a numeric post ID.',
 						'pv-redirects'
 					) }
 					value={ destination }

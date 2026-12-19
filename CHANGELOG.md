@@ -6,6 +6,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Fixed
+
+- Preserve redirect destinations exactly as entered in the block editor and post redirect manager, including paths without a leading slash and numeric post IDs. Invalid editor destinations now fail with HTTP 400 before anything is saved.
+- Apply consistent destination scheme validation across redirect writers, including QPPR imports; rejected imports warn and retain their source data for review. Existing stored destinations are never rewritten.
+
 ## [1.3.0] - 2026-12-16
 
 ### Added

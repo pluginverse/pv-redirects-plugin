@@ -804,6 +804,46 @@ final class RestControllerTest extends TestCase {
 		);
 	}
 
+	// ---------------------------------------------------------------- shared destination contract
+
+	/** @dataProvider \PV\Redirects\Tests\AdminTest::unsupportedSchemeProvider */
+	public function testEveryRedirectMutationRejectsUnsupportedDestinationScheme( string $destination ): void {
+		$page_id = self::factory()->post->create( [ 'post_type' => 'page' ] );
+		PostMetaStore::set( $page_id, '/before/', 301, true );
+		OptionStore::set( '/scheme/', '/before/', 301 );
+
+		foreach ( [
+			[ 'POST', '/pv-redirects/v1/redirects' ],
+			[ 'PUT', '/pv-redirects/v1/redirects' ],
+			[ 'PUT', '/pv-redirects/v1/redirects/scheme' ],
+			[ 'PUT', '/pv-redirects/v1/post-redirects/'.$page_id ],
+		] as [ $method, $route ] ) {
+			$this->assertErrorResponse(
+				$this->dispatch( $method, $route, [ 'request' => '/scheme/', 'to' => $destination, 'status' => 302 ] ),
+				'pv_redirects_invalid_destination',
+				400
+			);
+			static::assertSame( [ 'to' => '/before/', 'status' => 301 ], OptionStore::get( '/scheme/' ) );
+			static::assertSame( [ 'to' => '/before/', 'status' => 301, 'active' => true ], PostMetaStore::get( $page_id ) );
+		}
+	}
+
+	/** @dataProvider \PV\Redirects\Tests\AdminTest::acceptedDestinationProvider */
+	public function testManagerPreservesAcceptedDestinationsAcrossStores( string $destination ): void {
+		$page_id = self::factory()->post->create( [ 'post_type' => 'page' ] );
+		PostMetaStore::set( $page_id, '/before/', 301, true );
+
+		$this->assertSuccessResponse( $this->dispatch( 'POST', '/pv-redirects/v1/redirects', [
+			'request' => '/accepted/', 'to' => $destination, 'status' => 301,
+		] ), 201, [ 'to' => $destination ] );
+		$this->assertSuccessResponse( $this->dispatch( 'PUT', '/pv-redirects/v1/post-redirects/'.$page_id, [
+			'to' => $destination, 'status' => 301,
+		] ), 200, [ 'to' => $destination ] );
+
+		static::assertSame( $destination, OptionStore::get( '/accepted/' )['to'] );
+		static::assertSame( $destination, PostMetaStore::get( $page_id )['to'] );
+	}
+
 	// ---------------------------------------------------------------- helpers
 
 	/**

@@ -67,6 +67,47 @@ final class MigratorTest extends TestCase {
 
 	// ---------------------------------------------------------------- happy path
 
+	/** @dataProvider \PV\Redirects\Tests\AdminTest::invalidDestinationProvider */
+	public function testMigrationRejectsInvalidDestinationsAndRetainsSource( string $destination ): void {
+		$post_id = self::factory()->post->create( [ 'post_type' => 'page' ] );
+		update_option( 'quickppr_redirects', [ '/invalid/' => $destination, '/valid/' => 'services/implants/' ] );
+		update_post_meta( $post_id, '_pprredirect_url', $destination );
+		update_post_meta( $post_id, '_pprredirect_active', '1' );
+
+		foreach ( [ true, false ] as $dry_run ) {
+			$report = Migrator::migrate( [], [ 'dry_run' => $dry_run, 'delete_source' => true ] );
+			static::assertSame( 1, $report['quick']['migrated'] );
+			static::assertSame( 0, $report['posts']['migrated'] );
+			static::assertStringContainsString( 'invalid destination', self::warnings( $report ) );
+			static::assertFalse( metadata_exists( 'post', $post_id, PostMetaStore::META_TO ) );
+			static::assertSame( $destination, get_post_meta( $post_id, '_pprredirect_url', true ) );
+
+			if ( $dry_run ) {
+				static::assertFalse( get_option( 'pv_redirects' ) );
+				static::assertCount( 2, get_option( 'quickppr_redirects' ) );
+			} else {
+				static::assertSame( [ '/valid/' => [ 'to' => 'services/implants/', 'status' => 301 ] ], get_option( 'pv_redirects' ) );
+				static::assertSame( [ '/invalid/' => $destination ], get_option( 'quickppr_redirects' ) );
+			}
+		}
+	}
+
+	/** @dataProvider \PV\Redirects\Tests\AdminTest::acceptedDestinationProvider */
+	public function testMigrationPreservesAcceptedDestinations( string $destination ): void {
+		\PV\Redirects\Admin::registerMeta();
+		$post_id = self::factory()->post->create( [ 'post_type' => 'page' ] );
+		update_option( 'quickppr_redirects', [ '/accepted/' => $destination ] );
+		update_post_meta( $post_id, '_pprredirect_url', $destination );
+		update_post_meta( $post_id, '_pprredirect_active', '1' );
+
+		$report = Migrator::migrate();
+
+		static::assertSame( 1, $report['quick']['migrated'] );
+		static::assertSame( 1, $report['posts']['migrated'] );
+		static::assertSame( $destination, get_option( 'pv_redirects' )['/accepted/']['to'] );
+		static::assertSame( $destination, get_post_meta( $post_id, PostMetaStore::META_TO, true ) );
+	}
+
 	public function testEscapedQpprQueriesMigrateAndMatchRawHttpRequests(): void {
 		$source = '/search/?a=One&#038;b=Two&amp;c=%26';
 		$absolute = rtrim( home_url(), '/' ).'/absolute/?a=1&#x26;b=2';

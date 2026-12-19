@@ -33,6 +33,9 @@ WordPress's `wp_allowed_protocols()` list, compared case-insensitively. Both sto
 manager REST paths use this validator; editor REST saves use it from the `meta` argument's
 `validate_callback`, before the controller writes. Scheme detection matches
 `Matcher::resolveDestination` through `wp_parse_url`.
+Bulk QPPR imports use the same validator before copying new destinations, report rejected
+rows, and retain their QPPR source even when `--delete-source` is requested. Dry runs and real
+imports use the same checks. Existing PV records remain untouched.
 
 WordPress ignores `validate_callback` in `register_post_meta` arguments, so an item-schema
 filter installs the callback on REST's actual `meta` argument. Empty destinations and null

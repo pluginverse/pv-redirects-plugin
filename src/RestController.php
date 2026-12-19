@@ -491,14 +491,9 @@ final class RestController {
 			);
 		}
 
-		try {
-			OptionStore::assertValidDestination( $to );
-		} catch ( InvalidArgumentException ) {
-			return self::error(
-				'pv_redirects_invalid_destination',
-				__( 'Invalid redirect destination; control characters and destinations longer than 2048 characters are not allowed.', 'pv-redirects' ),
-				400
-			);
+		$destination_validation = self::validateDestination( $to );
+		if ( $destination_validation instanceof WP_Error ) {
+			return $destination_validation;
 		}
 
 		$active_param = $request->get_param( 'active' );
@@ -585,7 +580,7 @@ final class RestController {
 	/**
 	 * Create/update one redirect row. Each validation failure maps to its own 400
 	 * pv_redirects_* code: invalid_status, invalid_request (wildcard cap), or
-	 * invalid_destination (control characters / length).
+	 * invalid_destination (control characters / length / unsupported scheme).
 	 */
 	private static function upsert( string $request_key, WP_REST_Request $request, int $status_code ): WP_REST_Response|WP_Error {
 		$to     = self::stringParam( $request, 'to' );
@@ -652,17 +647,28 @@ final class RestController {
 			);
 		}
 
+		$destination_validation = self::validateDestination( $to );
+
+		return $destination_validation instanceof WP_Error ? $destination_validation : null;
+	}
+
+	/** Shared REST validation for manager routes and the editor's meta argument. */
+	public static function validateDestination( mixed $destination ): bool|WP_Error {
+		if ( ! is_string( $destination ) ) {
+			return false;
+		}
+
 		try {
-			OptionStore::assertValidDestination( $to );
+			OptionStore::assertValidDestination( $destination );
 		} catch ( InvalidArgumentException ) {
 			return self::error(
 				'pv_redirects_invalid_destination',
-				__( 'Invalid redirect destination; control characters and destinations longer than 2048 characters are not allowed.', 'pv-redirects' ),
+				__( 'Invalid redirect destination; control characters, destinations longer than 2048 characters, and unsupported URL schemes are not allowed.', 'pv-redirects' ),
 				400
 			);
 		}
 
-		return null;
+		return true;
 	}
 
 	/**

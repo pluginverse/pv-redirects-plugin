@@ -19,10 +19,19 @@ redirect manager — CLI-first, no jQuery, wildcard-capable.
 
 - Quick redirects live in option `pv_redirects`: `request => ['to' => string, 'status' => int]`,
   per-row status 301/302/307/308. Requests may not contain more than 8 `*` (ReDoS bound);
-  destinations are rejected with control characters or over 2048 chars.
+  destinations are rejected with control characters, over 2048 bytes, or an explicit URL
+  scheme outside WordPress's `wp_allowed_protocols()` list (case-insensitive).
 - Per-post redirects live in post meta `_pv_redirect_to`, `_pv_redirect_status`, `_pv_redirect_active`
   (`'1'`/`''`), registered for REST on all public post types. Writing them requires the filterable
   capability `pv/redirects/post_meta_capability` (default `manage_options`) — see ADR-0006.
+- Accepted destinations are stored exactly as entered by the sidebar, manager REST routes,
+  both stores, CLI, and QPPR imports: absolute URLs, `/` paths, slashless relative paths, and
+  numeric post IDs. All use `OptionStore::assertValidDestination()` for the same controls,
+  length, and scheme rules (ADR-0014). Editor REST saves reject invalid destinations with
+  HTTP 400 from the `meta` argument's `validate_callback`, before writing post fields or
+  meta; an invalid update preserves existing data. Empty editor destinations and null meta
+  resets remain supported. Upgrades and rebuilds never rewrite canonical destinations,
+  including explicit single-label HTTP hosts, whose intent cannot be inferred.
 - Settings live in `pv_redirects_settings`: `enabled`, `case_sensitive`, `preserve_qs`,
   `default_status`; filterable via `pv/redirects/settings`.
 - The computed map `pv_redirects_map` (autoload yes) is the ONLY read-path artifact: exact rules,
@@ -79,6 +88,9 @@ redirect manager — CLI-first, no jQuery, wildcard-capable.
 - The map is read once per site per request and each permalink resolves once, with no added queries.
   `RedirectMap::rebuild()` turns rewriting off for the rest of the request, so map keys always come
   from real permalinks.
+- Returned permalinks remain raw URLs for callers to escape at output. WordPress menu and page
+  walkers use `esc_url()` on `href`; redirect headers use `wp_sanitize_redirect()` through
+  `wp_redirect()`. Header sanitization does not replace the shared write-time scheme check.
 
 ### Migration (QPPR → PV)
 
@@ -90,6 +102,9 @@ redirect manager — CLI-first, no jQuery, wildcard-capable.
 - Dropped QPPR features (new-window, nofollow, link rewriting, meta-refresh) are counted and
   warned, never silent: type `meta` and unknown types downgrade to 301 with warnings; same-site HTTP(S) source URLs within the home path become site-relative keys with query bytes preserved. Foreign, invalid, and unsupported URL sources are skipped with a review warning. Conflicting normalized keys are retained in QPPR for review, including with `--delete-source`.
 - QPPR quick source queries normalize one layer of HTML-escaped ampersand separators before URL parsing, with a warning. Native PV keys, source paths, other entities, percent escapes, and destinations are unchanged. Re-running migration can add corrected keys while preserving previously imported PV rows.
+- New QPPR destinations that fail shared validation are skipped with warnings in both dry runs
+  and real imports. Their source rows/meta remain available for review even with `--delete-source`;
+  existing PV records remain untouched.
 - Report ends by instructing the operator to deactivate QPPR (both plugins at `init:1` would
   double-redirect).
 - Migration loads through the production plugin classmap without Composer or development dependencies.
@@ -105,7 +120,8 @@ redirect manager — CLI-first, no jQuery, wildcard-capable.
   Empty-state copy avoids WP-CLI jargon.
 - Editor sidebar panel "Redirect" manages the per-post redirect via REST-registered meta; the
   panel only enqueues for users holding the filterable redirect capability (ADR-0006) and never
-  loads outside the post-edit screen.
+  loads outside the post-edit screen. Destination help in the sidebar and both manager modals
+  describes paths with or without a leading slash and numeric post IDs.
 - CLI (`wp pv-redirects`): `rebuild`, `migrate`, `list --format=…`, `create`, `delete`, `match`,
   `test`. Non-interactive, JSON/CSV output for automation.
 - REST `pv-redirects/v1` (capability `manage_options`): standalone redirects CRUD (`/redirects`),
@@ -133,6 +149,12 @@ redirect manager — CLI-first, no jQuery, wildcard-capable.
 - Migration contract: happy path, type mapping, idempotency, dry-run, delete-source scoping,
   settings mapping, wildcard migration (`tests/MigratorTest.php`)
 - REST contract incl. error taxonomy and permissions (`tests/RestControllerTest.php`)
+- Editor REST meta preserves destinations, resolves slashless paths under root or subdirectory
+  homes, rejects invalid input before writes, and preserves single-label hosts on upgrade
+  (`tests/AdminTest.php`). Scheme validation and verbatim storage match both stores, every
+  manager mutation route, and QPPR imports, including rejected-source retention
+  (`tests/OptionStoreTest.php`, `tests/PostMetaStoreTest.php`, `tests/RestControllerTest.php`,
+  `tests/MigratorTest.php`).
 - Standalone production class loading and admin manifest dependencies (`tests/ProductionBootstrapTest.php`)
 - Change event: one event per real change, with its payload (`tests/RedirectChangeEventTest.php`)
 - Permalink rewriting: off by default, matches the redirect's URL, safe during rebuilds
@@ -168,3 +190,4 @@ redirect manager — CLI-first, no jQuery, wildcard-capable.
 - [0011: Manage existing per-post redirects from the PV admin page without adding new ones](../decisions/0011-admin-post-redirect-management.md)
 - [0012: Rewrite permalinks to their destination, server-side and opt-in](../decisions/0012-opt-in-permalink-rewriting.md)
 - [0013: Announce redirect changes as facts and leave cache clearing to listeners](../decisions/0013-announce-redirect-changes.md)
+- [0014: Validate destinations without rewriting their value](../decisions/0014-validate-destinations-without-rewriting.md)
