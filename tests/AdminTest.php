@@ -231,7 +231,60 @@ final class AdminTest extends TestCase {
 			'mixed-case script'  => [ 'JaVaScRiPt:alert(1)' ],
 			'data'               => [ 'data:text/plain,example' ],
 			'unsupported scheme' => [ 'made-up://example.com/x' ],
+			'space before script' => [ ' javascript:alert(1)' ],
+			'tab before script'   => [ "\tjavascript:alert(1)\n" ],
 		];
+	}
+
+	/** @dataProvider surroundingWhitespaceProvider */
+	public function testRestMetaTrimsSurroundingWhitespace( string $entered, string $stored ): void {
+		$page_id  = self::factory()->post->create( [ 'post_type' => 'page' ] );
+		$response = $this->updatePageMeta( $page_id, [ PostMetaStore::META_TO => $entered ] );
+
+		static::assertSame( 200, $response->get_status() );
+		static::assertSame( $stored, get_post_meta( $page_id, PostMetaStore::META_TO, true ) );
+		static::assertSame( $stored, $response->get_data()['meta'][PostMetaStore::META_TO] );
+	}
+
+	/**
+	 * Destinations as pasted (surrounding whitespace) and as stored, shared by every writer's
+	 * tests (ADR-0015).
+	 *
+	 * @return array<string, array{string, string}>
+	 */
+	public static function surroundingWhitespaceProvider(): array {
+		return [
+			'leading space'       => [ ' /about/', '/about/' ],
+			'trailing space'      => [ '/about/ ', '/about/' ],
+			'spaced absolute URL' => [ '  https://example.com/x  ', 'https://example.com/x' ],
+			'pasted line break'   => [ "services/implants/\r\n", 'services/implants/' ],
+			'tab before post ID'  => [ "\t123", '123' ],
+			'inner space kept'    => [ ' services/implant guide/ ', 'services/implant guide/' ],
+		];
+	}
+
+	public function testRestMetaLeadingSpaceResolvesBelowHome(): void {
+		$page_id = self::factory()->post->create( [ 'post_type' => 'page' ] );
+
+		$response = $this->updatePageMeta( $page_id, [
+			PostMetaStore::META_TO     => ' /about/',
+			PostMetaStore::META_STATUS => '301',
+			PostMetaStore::META_ACTIVE => '1',
+		] );
+
+		static::assertSame( 200, $response->get_status() );
+		PostMetaStore::rebuildPendingMap();
+		$map = RedirectMap::getShape();
+
+		static::assertSame( home_url( '/about/' ), RedirectHandler::destinationUrl( $map, '', $map['posts'][$page_id], [] ) );
+	}
+
+	public function testRestMetaWhitespaceOnlyDestinationClearsIt(): void {
+		$page_id = self::factory()->post->create( [ 'post_type' => 'page' ] );
+		PostMetaStore::set( $page_id, '/before/', 301, true );
+
+		static::assertSame( 200, $this->updatePageMeta( $page_id, [ PostMetaStore::META_TO => "  \n" ] )->get_status() );
+		static::assertSame( '', get_post_meta( $page_id, PostMetaStore::META_TO, true ) );
 	}
 
 	public function testRestMetaAllowsClearingAndResettingDestination(): void {

@@ -108,6 +108,41 @@ final class MigratorTest extends TestCase {
 		static::assertSame( $destination, get_post_meta( $post_id, PostMetaStore::META_TO, true ) );
 	}
 
+	/** @dataProvider \PV\Redirects\Tests\AdminTest::surroundingWhitespaceProvider */
+	public function testMigrationTrimsSurroundingWhitespace( string $entered, string $stored ): void {
+		\PV\Redirects\Admin::registerMeta();
+		$post_id = self::factory()->post->create( [ 'post_type' => 'page' ] );
+		update_option( 'quickppr_redirects', [ '/trimmed/' => $entered ] );
+		update_post_meta( $post_id, '_pprredirect_url', $entered );
+		update_post_meta( $post_id, '_pprredirect_active', '1' );
+
+		$report = Migrator::migrate();
+
+		static::assertSame( 1, $report['quick']['migrated'] );
+		static::assertSame( 1, $report['posts']['migrated'] );
+		static::assertSame( $stored, get_option( 'pv_redirects' )['/trimmed/']['to'] );
+		static::assertSame( $stored, get_post_meta( $post_id, PostMetaStore::META_TO, true ) );
+
+		$again = Migrator::migrate( [], [ 'delete_source' => true ] );
+		static::assertSame( 1, $again['quick']['skipped_existing'] );
+		static::assertStringNotContainsString( 'differs', self::warnings( $again ) );
+		static::assertFalse( get_option( 'quickppr_redirects' ) );
+	}
+
+	public function testMigrationSkipsWhitespaceOnlyDestinations(): void {
+		$post_id = self::factory()->post->create( [ 'post_type' => 'page' ] );
+		update_option( 'quickppr_redirects', [ '/blank/' => "  \t" ] );
+		update_post_meta( $post_id, '_pprredirect_url', '   ' );
+		update_post_meta( $post_id, '_pprredirect_active', '1' );
+
+		$report = Migrator::migrate();
+
+		static::assertSame( 0, $report['quick']['migrated'] );
+		static::assertSame( 0, $report['posts']['migrated'] );
+		static::assertStringContainsString( 'empty destination', self::warnings( $report ) );
+		static::assertFalse( metadata_exists( 'post', $post_id, PostMetaStore::META_TO ) );
+	}
+
 	public function testEscapedQpprQueriesMigrateAndMatchRawHttpRequests(): void {
 		$source = '/search/?a=One&#038;b=Two&amp;c=%26';
 		$absolute = rtrim( home_url(), '/' ).'/absolute/?a=1&#x26;b=2';

@@ -93,6 +93,12 @@ final class OptionStoreTest extends TestCase {
 		static::assertSame( $destination, OptionStore::get( '/accepted/' )['to'] );
 	}
 
+	/** @dataProvider \PV\Redirects\Tests\AdminTest::surroundingWhitespaceProvider */
+	public function testSetTrimsSurroundingWhitespace( string $entered, string $stored ): void {
+		OptionStore::set( '/trimmed/', $entered, 301 );
+		static::assertSame( $stored, OptionStore::get( '/trimmed/' )['to'] );
+	}
+
 	public function testDeleteMissingReturnsFalse(): void {
 		static::assertFalse( OptionStore::delete( '/missing/' ) );
 		static::assertFalse( OptionStore::delete( 'missing' ) );

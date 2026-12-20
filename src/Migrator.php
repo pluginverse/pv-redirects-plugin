@@ -187,6 +187,10 @@ final class Migrator {
 						continue;
 					}
 
+					// Surrounding whitespace never reaches PV storage (ADR-0015); trim before the
+					// empty check and the comparison with existing rows.
+					$value = trim( $value );
+
 					if ( $value === '' ) {
 						$warnings[] = sprintf(
 							/* translators: %s: quick redirect request key. */
@@ -390,8 +394,9 @@ final class Migrator {
 			}
 
 			$url = get_post_meta( $post_id, self::QPPR_META_URL, true );
+			$url = is_string( $url ) ? trim( $url ) : '';
 
-			if ( ! is_string( $url ) || $url === '' ) {
+			if ( $url === '' ) {
 				continue;
 			}
 

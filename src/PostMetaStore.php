@@ -18,6 +18,7 @@ use function is_array;
 use function is_int;
 use function is_string;
 use function sprintf;
+use function trim;
 use function update_post_meta;
 use function wp_is_post_autosave;
 use function wp_is_post_revision;
@@ -64,7 +65,8 @@ final class PostMetaStore {
 	}
 
 	/**
-	 * Store (or overwrite) the per-post redirect and rebuild the map.
+	 * Store (or overwrite) the per-post redirect and rebuild the map. The destination is
+	 * stored trimmed, otherwise as typed (ADR-0015).
 	 */
 	public static function set( int $post_id, string $to, int $status, bool $active ): void {
 		if ( ! in_array( $status, OptionStore::STATUSES, true ) ) {
@@ -72,6 +74,8 @@ final class PostMetaStore {
 				sprintf( 'Invalid redirect status %d; expected one of: 301, 302, 307, 308.', $status ) // phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- Exception text is handled at its output boundary.
 			);
 		}
+
+		$to = trim( $to );
 
 		OptionStore::assertValidDestination( $to );
 

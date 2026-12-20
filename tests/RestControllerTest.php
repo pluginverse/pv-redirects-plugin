@@ -844,6 +844,53 @@ final class RestControllerTest extends TestCase {
 		static::assertSame( $destination, PostMetaStore::get( $page_id )['to'] );
 	}
 
+	/** @dataProvider \PV\Redirects\Tests\AdminTest::surroundingWhitespaceProvider */
+	public function testManagerTrimsDestinationsAcrossStores( string $entered, string $stored ): void {
+		$page_id = self::factory()->post->create( [ 'post_type' => 'page' ] );
+		PostMetaStore::set( $page_id, '/before/', 301, true );
+
+		$this->assertSuccessResponse( $this->dispatch( 'POST', '/pv-redirects/v1/redirects', [
+			'request' => '/trimmed/', 'to' => $entered, 'status' => 301,
+		] ), 201, [ 'to' => $stored ] );
+		$this->assertSuccessResponse( $this->dispatch( 'PUT', '/pv-redirects/v1/post-redirects/'.$page_id, [
+			'to' => $entered, 'status' => 301,
+		] ), 200, [ 'to' => $stored ] );
+
+		static::assertSame( $stored, OptionStore::get( '/trimmed/' )['to'] );
+		static::assertSame( $stored, PostMetaStore::get( $page_id )['to'] );
+	}
+
+	/** @dataProvider blankDestinationProvider */
+	public function testManagerRejectsBlankDestinations( string $destination ): void {
+		$page_id = self::factory()->post->create( [ 'post_type' => 'page' ] );
+		PostMetaStore::set( $page_id, '/before/', 301, true );
+		OptionStore::set( '/blank/', '/before/', 301 );
+
+		foreach ( [
+			[ 'POST', '/pv-redirects/v1/redirects' ],
+			[ 'PUT', '/pv-redirects/v1/redirects' ],
+			[ 'PUT', '/pv-redirects/v1/redirects/blank' ],
+			[ 'PUT', '/pv-redirects/v1/post-redirects/'.$page_id ],
+		] as [ $method, $route ] ) {
+			$this->assertErrorResponse(
+				$this->dispatch( $method, $route, [ 'request' => '/blank/', 'to' => $destination, 'status' => 302 ] ),
+				'pv_redirects_invalid_destination',
+				400
+			);
+			static::assertSame( [ 'to' => '/before/', 'status' => 301 ], OptionStore::get( '/blank/' ) );
+			static::assertSame( [ 'to' => '/before/', 'status' => 301, 'active' => true ], PostMetaStore::get( $page_id ) );
+		}
+	}
+
+	/** @return array<string, array{string}> */
+	public static function blankDestinationProvider(): array {
+		return [
+			'empty'      => [ '' ],
+			'spaces'     => [ '   ' ],
+			'line break' => [ "\n" ],
+		];
+	}
+
 	// ---------------------------------------------------------------- helpers
 
 	/**

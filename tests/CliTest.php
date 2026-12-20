@@ -38,6 +38,20 @@ namespace PV\Redirects\Tests {
 			self::assertStringContainsString( 'escaped', implode( ' ', \WP_CLI::$messages ) );
 		}
 
+		public function testCreateTrimsDestination(): void {
+			( new Cli() )->create( [ '/trimmed/', " /about/\n" ] );
+			self::assertSame( '/about/', OptionStore::get( '/trimmed/' )['to'] );
+		}
+
+		public function testCreateRejectsWhitespaceOnlyDestination(): void {
+			$this->expectException( \InvalidArgumentException::class );
+			try {
+				( new Cli() )->create( [ '/blank/', '   ' ] );
+			} finally {
+				self::assertNull( OptionStore::get( '/blank/' ) );
+			}
+		}
+
 		public function testDryRunAndDeleteSourceWriteNothing(): void {
 			$map = self::makeMap();
 			update_option( 'pv_redirects_map', $map );

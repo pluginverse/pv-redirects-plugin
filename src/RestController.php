@@ -647,6 +647,16 @@ final class RestController {
 			);
 		}
 
+		// The store trims the destination (ADR-0015); a blank one would become an empty
+		// redirect, so require it here like the post-redirect route does.
+		if ( trim( $to ) === '' ) {
+			return self::error(
+				'pv_redirects_invalid_destination',
+				__( 'Invalid redirect destination; destination is required.', 'pv-redirects' ),
+				400
+			);
+		}
+
 		$destination_validation = self::validateDestination( $to );
 
 		return $destination_validation instanceof WP_Error ? $destination_validation : null;

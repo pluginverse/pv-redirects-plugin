@@ -542,7 +542,7 @@ final class Cli {
 	 * @throws InvalidArgumentException When no usable first argument exists.
 	 */
 	private static function stringArg( array $args, string $usage ): string {
-		$value = array_key_exists( 0, $args ) && is_string( $args[0] ) && $args[0] !== ''
+		$value = array_key_exists( 0, $args ) && is_string( $args[0] ) && trim( $args[0] ) !== ''
 			? $args[0]
 			: '';
 

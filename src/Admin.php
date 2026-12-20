@@ -16,8 +16,10 @@ use function get_current_screen;
 use function get_post_types;
 use function in_array;
 use function is_array;
+use function is_string;
 use function printf;
 use function register_post_meta;
+use function trim;
 use function wp_add_inline_script;
 use function wp_enqueue_script;
 use function wp_enqueue_style;
@@ -95,6 +97,8 @@ final class Admin {
 					'type'              => 'string',
 					'single'            => true,
 					'show_in_rest'      => true,
+					// Every write of the key, not only REST: trim, otherwise keep as typed (ADR-0015).
+					'sanitize_callback' => static fn ( mixed $value ): mixed => is_string( $value ) ? trim( $value ) : $value,
 					'auth_callback'     => $auth_callback,
 				]
 			);

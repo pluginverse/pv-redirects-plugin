@@ -83,6 +83,7 @@ final class OptionStore {
 	/**
 	 * Create or update one redirect. Request keys are stored user-entered: trimmed, with a
 	 * leading '/' ensured, otherwise kept as typed (no case folding, no slash munging).
+	 * Destinations are stored trimmed, otherwise as typed (ADR-0015).
 	 *
 	 * @throws InvalidArgumentException On a bad status, a pattern past the wildcard cap,
 	 *                                  or an invalid destination.
@@ -93,6 +94,8 @@ final class OptionStore {
 				sprintf( 'Invalid redirect status %d; expected one of: 301, 302, 307, 308.', $status ) // phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- Exception text is handled at its output boundary.
 			);
 		}
+
+		$to = trim( $to );
 
 		self::assertValidRequestKey( $request );
 		self::assertValidDestination( $to );
@@ -129,10 +132,16 @@ final class OptionStore {
 	 * Validate without rewriting paths or numeric IDs. Header sanitization alone does not
 	 * reject unsafe schemes; retain WordPress's URL protocol policy across every writer.
 	 *
+	 * Checks the value writers store: surrounding whitespace is trimmed first (ADR-0015).
+	 * Checking the untrimmed value would miss the scheme in ` javascript:…`, which
+	 * wp_parse_url() only sees once the leading space is gone.
+	 *
 	 * @throws InvalidArgumentException When the destination carries control characters
 	 *                                  or is too long, or uses an unsupported scheme.
 	 */
 	public static function assertValidDestination( string $to ): void {
+		$to = trim( $to );
+
 		if ( preg_match( '#[\x00-\x1F\x7F]#', $to ) === 1 ) {
 			throw new InvalidArgumentException( 'Invalid redirect destination; control characters are not allowed.' );
 		}

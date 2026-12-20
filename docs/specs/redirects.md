@@ -24,10 +24,14 @@ redirect manager — CLI-first, no jQuery, wildcard-capable.
 - Per-post redirects live in post meta `_pv_redirect_to`, `_pv_redirect_status`, `_pv_redirect_active`
   (`'1'`/`''`), registered for REST on all public post types. Writing them requires the filterable
   capability `pv/redirects/post_meta_capability` (default `manage_options`) — see ADR-0006.
-- Accepted destinations are stored exactly as entered by the sidebar, manager REST routes,
-  both stores, CLI, and QPPR imports: absolute URLs, `/` paths, slashless relative paths, and
-  numeric post IDs. All use `OptionStore::assertValidDestination()` for the same controls,
-  length, and scheme rules (ADR-0014). Editor REST saves reject invalid destinations with
+- Accepted destinations are stored as entered, without surrounding whitespace, by the sidebar,
+  manager REST routes, both stores, CLI, and QPPR imports: absolute URLs, `/` paths, slashless
+  relative paths, and numeric post IDs. Every writer trims spaces, tabs, and line breaks around
+  the destination, then validates and stores the rest; characters inside it are kept as typed
+  (ADR-0015). All use `OptionStore::assertValidDestination()` for the same controls, length,
+  and scheme rules, checked on the trimmed value (ADR-0014, ADR-0015). A whitespace-only
+  destination counts as empty: the manager REST routes and WP-CLI reject an empty destination
+  as missing (HTTP 400 `pv_redirects_invalid_destination` from REST). Editor REST saves reject invalid destinations with
   HTTP 400 from the `meta` argument's `validate_callback`, before writing post fields or
   meta; an invalid update preserves existing data. Empty editor destinations and null meta
   resets remain supported. Upgrades and rebuilds never rewrite canonical destinations,
@@ -190,4 +194,5 @@ redirect manager — CLI-first, no jQuery, wildcard-capable.
 - [0011: Manage existing per-post redirects from the PV admin page without adding new ones](../decisions/0011-admin-post-redirect-management.md)
 - [0012: Rewrite permalinks to their destination, server-side and opt-in](../decisions/0012-opt-in-permalink-rewriting.md)
 - [0013: Announce redirect changes as facts and leave cache clearing to listeners](../decisions/0013-announce-redirect-changes.md)
-- [0014: Validate destinations without rewriting their value](../decisions/0014-validate-destinations-without-rewriting.md)
+- [0014: Validate destinations without rewriting their value](../decisions/0014-validate-destinations-without-rewriting.md) (superseded by 0015)
+- [0015: Trim surrounding whitespace before validating destinations](../decisions/0015-trim-destination-whitespace.md)

@@ -113,6 +113,13 @@ final class PostMetaStoreTest extends TestCase {
 		static::assertSame( $destination, PostMetaStore::get( $post_id )['to'] );
 	}
 
+	/** @dataProvider \PV\Redirects\Tests\AdminTest::surroundingWhitespaceProvider */
+	public function testSetTrimsSurroundingWhitespace( string $entered, string $stored ): void {
+		$post_id = self::factory()->post->create( [ 'post_type' => 'page' ] );
+		PostMetaStore::set( $post_id, $entered, 301, true );
+		static::assertSame( $stored, PostMetaStore::get( $post_id )['to'] );
+	}
+
 	public function testDeleteRemovesAllMetaKeys(): void {
 		$post_id = self::factory()->post->create();
 

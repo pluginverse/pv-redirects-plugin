@@ -69,7 +69,9 @@ Where it applies:
 - A stored destination can differ from the submitted text by surrounding whitespace; nothing
   else changes.
 - A whitespace-only destination counts as empty: the editor treats it as clearing the redirect,
-  the manager routes reject it as missing, and QPPR imports skip it.
+  the manager REST routes and WP-CLI reject it as missing, and QPPR imports skip it. The
+  standalone routes used to accept an empty destination, which redirected to the home page;
+  they now reject it like the post-redirect route.
 - Destinations saved with surrounding whitespace under 1.3.1 stay as stored until someone saves
   them again; no upgrade rewrites them.
 - Re-running a QPPR import compares trimmed source values, so a quick redirect imported with

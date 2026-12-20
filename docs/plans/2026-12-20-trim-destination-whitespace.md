@@ -30,6 +30,7 @@ sees the stored value.
   `javascript:alert(1)` already is.
 - Whitespace inside a destination is kept, and control characters inside it are still rejected.
 - Existing stored values are not rewritten.
+- The manager REST routes and WP-CLI reject an empty or whitespace-only destination.
 
 ## Non-goals
 
@@ -85,6 +86,10 @@ whitespace-prefixed schemes, so every existing rejection test covers them.
   same typo — cost if wrong: low, surrounding tabs are never meaningful in a URL.
 - [order] trim before validating — the scheme check must see the stored value — cost if wrong:
   high, ` javascript:` would pass validation and be stored as `javascript:`.
+- [blank destinations] the standalone REST routes and WP-CLI `create` reject an empty or
+  whitespace-only destination, as the post-redirect route already did — trimming would
+  otherwise turn pasted spaces into an empty redirect to the home page (found in review) —
+  cost if wrong: low, an API client that saved empty standalone destinations gets HTTP 400.
 - [no client trim] the sidebar field keeps what the editor typed until save; the save response
   carries the trimmed value — cost if wrong: low, the field shows the trimmed value after save.
 

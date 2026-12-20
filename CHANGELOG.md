@@ -6,6 +6,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Fixed
+
+- Ignore spaces, tabs, and line breaks around a redirect destination on every screen, REST route, WP-CLI command, and QPPR import. Since 1.3.1, a destination pasted with a leading space, such as ` /about/`, saved without error but redirected to a broken address, and a trailing line break failed the save.
+- Reject an empty or whitespace-only destination when creating or updating a standalone redirect through the REST API or WP-CLI, as the page redirect route already did, instead of saving a redirect to the home page.
+
 ## [1.3.1] - 2026-12-20
 
 ### Fixed
