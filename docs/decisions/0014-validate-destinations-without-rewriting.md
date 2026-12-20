@@ -1,7 +1,8 @@
 ---
 title: "0014: Validate destinations without rewriting their value"
 description: "All redirect writers preserve accepted destination text and share WordPress protocol validation."
-status: accepted
+status: superseded
+superseded-by: "0015"
 date: 2026-12-19
 decision-makers: "Spenser Hale (request), Codex (implementation)"
 ---
