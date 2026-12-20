@@ -3,7 +3,7 @@ Tags: redirects, redirect, wildcard, migration, seo
 Requires at least: 6.4
 Tested up to: 7.2
 Requires PHP: 8.2
-Stable tag: 1.3.1
+Stable tag: 1.3.2
 License: GPL-3.0-or-later
 License URI: https://www.gnu.org/licenses/gpl-3.0.html
 
@@ -49,6 +49,12 @@ Yes. Use the Redirect panel in the editor for a public post type. By default, ma
 4. Redirect settings.
 
 == Changelog ==
+
+= 1.3.2 =
+Fixed:
+
+* Ignore spaces, tabs, and line breaks around a redirect destination on every screen, REST route, WP-CLI command, and QPPR import. Since 1.3.1, a destination pasted with a leading space, such as ` /about/`, saved without error but redirected to a broken address, and a trailing line break failed the save.
+* Reject an empty or whitespace-only destination when creating or updating a standalone redirect through the REST API or WP-CLI, as the page redirect route already did, instead of saving a redirect to the home page.
 
 = 1.3.1 =
 Fixed:
