@@ -6,6 +6,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [1.3.1] - 2026-12-20
+
 ### Fixed
 
 - Preserve redirect destinations exactly as entered in the block editor and post redirect manager, including paths without a leading slash and numeric post IDs. Invalid editor destinations now fail with HTTP 400 before anything is saved.

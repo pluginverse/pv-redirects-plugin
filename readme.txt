@@ -3,7 +3,7 @@ Tags: redirects, redirect, wildcard, migration, seo
 Requires at least: 6.4
 Tested up to: 7.2
 Requires PHP: 8.2
-Stable tag: 1.3.0
+Stable tag: 1.3.1
 License: GPL-3.0-or-later
 License URI: https://www.gnu.org/licenses/gpl-3.0.html
 
@@ -49,6 +49,12 @@ Yes. Use the Redirect panel in the editor for a public post type. By default, ma
 4. Redirect settings.
 
 == Changelog ==
+
+= 1.3.1 =
+Fixed:
+
+* Preserve redirect destinations exactly as entered in the block editor and post redirect manager, including paths without a leading slash and numeric post IDs. Invalid editor destinations now fail with HTTP 400 before anything is saved.
+* Apply consistent destination scheme validation across redirect writers, including QPPR imports; rejected imports warn and retain their source data for review. Existing stored destinations are never rewritten.
 
 = 1.3.0 =
 Added:

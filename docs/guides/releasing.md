@@ -21,7 +21,7 @@ No Packagist registration is implied. Consumers can add a VCS repository pointin
 
 ## Plugin Check review notes
 
-The installed release ZIP was checked with Plugin Check 2.1.0 on WordPress 7.1.4 and PHP 8.2. The check reports no errors. Warnings remain visible for these intentional cases and should be explained during directory review:
+The installed 1.3.1 release ZIP was checked with Plugin Check 2.1.0 on WordPress 7.2 and PHP 8.2. The check reports no errors and 21 warnings. Warnings remain visible for these intentional cases and should be explained during directory review:
 
 - Public `pv/redirects/*` hooks use the established project prefix and remain compatible with integrations.
 - `wp_redirect()` intentionally supports administrator-configured external destinations. Redirects exit immediately; redirect writes require the documented administrator capability.
