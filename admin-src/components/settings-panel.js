@@ -1,5 +1,5 @@
 /**
- * Settings panel: three toggles and the default status, saved via POST /settings
+ * Settings panel: four toggles and the default status, saved via POST /settings
  * (the server merges the partial object and rebuilds the map).
  */
 
@@ -18,7 +18,7 @@ import { getSettings, saveSettings } from '../api';
 import { STATUS_OPTIONS } from '../status-options';
 import StatusHelp from './status-help';
 
-export default function SettingsPanel( { pushNotice } ) {
+export default function SettingsPanel( { pushNotice, onSaved } ) {
 	const [ settings, setSettings ] = useState( null );
 	const [ loadError, setLoadError ] = useState( '' );
 	const [ isSaving, setIsSaving ] = useState( false );
@@ -52,9 +52,11 @@ export default function SettingsPanel( { pushNotice } ) {
 				case_sensitive: settings.case_sensitive,
 				preserve_qs: settings.preserve_qs,
 				default_status: settings.default_status,
+				validate_destinations: settings.validate_destinations,
 			} );
 
 			setSettings( saved );
+			onSaved();
 			pushNotice( 'success', __( 'Settings saved.', 'pv-redirects' ) );
 		} catch ( error ) {
 			pushNotice( 'error', error.message );
@@ -143,6 +145,22 @@ export default function SettingsPanel( { pushNotice } ) {
 								setSettings( {
 									...settings,
 									preserve_qs: preserveQs,
+								} )
+							}
+						/>
+					</PanelRow>
+					<PanelRow>
+						<ToggleControl
+							label={ __( 'Check destinations', 'pv-redirects' ) }
+							help={ __(
+								'Once a day, look for redirects that lead nowhere and report them in the table. Contacts other websites at most 3 times a day. Never changes a redirect.',
+								'pv-redirects'
+							) }
+							checked={ settings.validate_destinations }
+							onChange={ ( validateDestinations ) =>
+								setSettings( {
+									...settings,
+									validate_destinations: validateDestinations,
 								} )
 							}
 						/>

@@ -37,7 +37,7 @@ async function request( path, options = {} ) {
 /**
  * List redirects across standalone and/or post-attached sources (one page).
  *
- * @param {string} source Source filter: `all`, `standalone`, or `post`.
+ * @param {string} source Source filter: `all`, `standalone`, `post`, or `broken`.
  * @param {number} page   1-based page number.
  * @return {Promise<Object>} Paged data: `entries`, `total`, `counts`, `page`, and `per_page`.
  */

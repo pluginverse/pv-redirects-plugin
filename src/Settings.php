@@ -18,7 +18,7 @@ use function update_option;
  * defaults so the read path never needs isset() dances. Filterable via
  * `pv/redirects/settings` (the map snapshot bakes the filtered values in at build time).
  *
- * @phpstan-type SettingsShape array{enabled: bool, case_sensitive: bool, preserve_qs: bool, default_status: int}
+ * @phpstan-type SettingsShape array{enabled: bool, case_sensitive: bool, preserve_qs: bool, default_status: int, validate_destinations: bool}
  */
 final class Settings {
 
@@ -57,7 +57,7 @@ final class Settings {
 		$current = self::all();
 		$next    = $current;
 
-		foreach ( [ 'enabled', 'case_sensitive', 'preserve_qs' ] as $key ) {
+		foreach ( [ 'enabled', 'case_sensitive', 'preserve_qs', 'validate_destinations' ] as $key ) {
 			if ( array_key_exists( $key, $partial ) ) {
 				$next[$key] = self::toBool( $partial[$key], $current[$key] );
 			}
@@ -89,6 +89,7 @@ final class Settings {
 			'case_sensitive' => self::toBool( $raw['case_sensitive'] ?? null, false ),
 			'preserve_qs'    => self::toBool( $raw['preserve_qs'] ?? null, true ),
 			'default_status' => self::toStatus( $raw['default_status'] ?? null, 301 ),
+			'validate_destinations' => self::toBool( $raw['validate_destinations'] ?? null, false ),
 		];
 	}
 

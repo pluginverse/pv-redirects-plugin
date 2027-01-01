@@ -176,7 +176,10 @@ final class RedirectMapTest extends TestCase {
 	public function testMapCarriesSettingsSnapshot(): void {
 		OptionStore::set( '/a/', '/b/', 301 );
 
-		static::assertSame( Settings::all(), RedirectMap::get()['settings'] );
+		$matching_settings = Settings::all();
+		unset( $matching_settings['validate_destinations'] );
+
+		static::assertSame( $matching_settings, RedirectMap::get()['settings'] );
 	}
 
 	public function testMapRowIsAutoloaded(): void {

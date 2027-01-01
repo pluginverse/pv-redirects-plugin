@@ -35,6 +35,7 @@ use function add_filter;
 use function define;
 use function plugin_dir_url;
 use function register_activation_hook;
+use function register_deactivation_hook;
 use function spl_autoload_register;
 use function str_starts_with;
 
@@ -57,6 +58,8 @@ function class_autoloader( string $class ): void {
 		static $classMap = [
 			Admin::class           => __DIR__.'/src/Admin.php',
 			Cli::class             => __DIR__.'/src/Cli.php',
+			DestinationChecker::class   => __DIR__.'/src/DestinationChecker.php',
+			DestinationValidator::class => __DIR__.'/src/DestinationValidator.php',
 			Matcher::class         => __DIR__.'/src/Matcher.php',
 			Migrator::class        => __DIR__.'/src/Migrator.php',
 			OptionStore::class     => __DIR__.'/src/OptionStore.php',
@@ -106,6 +109,9 @@ add_action( 'admin_enqueue_scripts', '\PV\Redirects\Admin::enqueueAssets' );
 add_action( 'enqueue_block_editor_assets', '\PV\Redirects\Admin::enqueueSidebar' );
 add_action( 'init', '\PV\Redirects\Admin::registerMeta', 99 ); // Exposes _pv_redirect_* meta to REST so the editor sidebar can save it.
 
+// Opt-in destination checks; the event exists only while the validate_destinations setting is on.
+add_action( 'pv_redirects_validate_destinations', '\PV\Redirects\DestinationValidator::run', 10, 0 );
+
 // WP-CLI.
 if ( defined( 'WP_CLI' ) && WP_CLI ) {
 	\WP_CLI::add_command( 'pv-redirects', '\PV\Redirects\Cli' );
@@ -113,3 +119,7 @@ if ( defined( 'WP_CLI' ) && WP_CLI ) {
 
 // Warm the computed map on activation.
 register_activation_hook( __FILE__, '\PV\Redirects\RedirectMap::rebuild' );
+
+// The destination checks' cron event must not outlive the plugin.
+register_activation_hook( __FILE__, '\PV\Redirects\DestinationValidator::activate' );
+register_deactivation_hook( __FILE__, '\PV\Redirects\DestinationValidator::deactivate' );

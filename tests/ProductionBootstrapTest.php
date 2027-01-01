@@ -14,6 +14,7 @@ function plugin_dir_url( $file ) { return 'https://example.test/'; }
 function add_action( ...$args ) {}
 function add_filter( ...$args ) {}
 function register_activation_hook( ...$args ) {}
+function register_deactivation_hook( ...$args ) {}
 require $argv[1].'/pv-redirects.php';
 foreach ( glob( $argv[1].'/src/*.php' ) as $file ) {
     $class = 'PV\\Redirects\\'.basename( $file, '.php' );
@@ -33,6 +34,7 @@ function plugin_dir_url( $file ) { return 'https://example.test/'; }
 function add_action( ...$args ) {}
 function add_filter( ...$args ) {}
 function register_activation_hook( ...$args ) {}
+function register_deactivation_hook( ...$args ) {}
 function wp_enqueue_style( ...$args ) {}
 function wp_script_is( ...$args ) { return false; }
 function wp_register_script( ...$args ) {}

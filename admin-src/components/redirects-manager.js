@@ -67,6 +67,44 @@ function Destination( { to } ) {
 	);
 }
 
+const VALIDATION_LABELS = {
+	ok: __( 'Works', 'pv-redirects' ),
+	broken: __( 'Broken', 'pv-redirects' ),
+	unknown: __( 'Not confirmed', 'pv-redirects' ),
+};
+
+/**
+ * What the opt-in destination check found, below the destination.
+ *
+ * @param {Object} props
+ * @param {Object} props.validation Result from the REST entry.
+ */
+function ValidationResult( { validation } ) {
+	const label = VALIDATION_LABELS[ validation.status ];
+	const isBroken = validation.status === 'broken';
+
+	return (
+		<div className="description">
+			{ label && (
+				<strong style={ isBroken ? { color: '#b32d2e' } : undefined }>
+					{ label }:{ ' ' }
+				</strong>
+			) }
+			{ validation.message }
+			{ validation.checked_at && (
+				<>
+					{ ' ' }
+					{ sprintf(
+						/* translators: %s: date of the last check. */
+						__( 'Checked %s.', 'pv-redirects' ),
+						new Date( validation.checked_at ).toLocaleDateString()
+					) }
+				</>
+			) }
+		</div>
+	);
+}
+
 /**
  * Source cell content: "Standalone" for option-stored rules, or `<Post Type>: <Title>`
  * (linked to the WordPress editor when available) plus inactive/unpublished status labels
@@ -154,6 +192,7 @@ export default function RedirectsManager( { pushNotice } ) {
 				all: data.counts?.all ?? returnedTotal,
 				standalone: data.counts?.standalone ?? 0,
 				post: data.counts?.post ?? 0,
+				broken: data.counts?.broken,
 			} );
 			setHasLoaded( true );
 			setPage( data.page ?? targetPage );
@@ -356,6 +395,18 @@ export default function RedirectsManager( { pushNotice } ) {
 		},
 	];
 
+	// The server counts broken redirects only while destination checks are on.
+	if ( counts.broken !== undefined ) {
+		tabs.push( {
+			name: 'broken',
+			title: sprintf(
+				/* translators: %d: number of redirects with a broken destination. */
+				__( 'Broken (%d)', 'pv-redirects' ),
+				counts.broken
+			),
+		} );
+	}
+
 	const pageLabel = sprintf(
 		/* translators: 1: current page, 2: total pages, 3: total redirects. */
 		__( 'Page %1$d of %2$d (%3$d redirects)', 'pv-redirects' ),
@@ -383,6 +434,10 @@ export default function RedirectsManager( { pushNotice } ) {
 				'No standalone redirects yet. Add one above.',
 				'pv-redirects'
 			);
+		}
+
+		if ( tabName === 'broken' ) {
+			return __( 'No broken destinations found.', 'pv-redirects' );
 		}
 
 		return __( 'No redirects yet. Add one above.', 'pv-redirects' );
@@ -500,6 +555,13 @@ export default function RedirectsManager( { pushNotice } ) {
 															<Destination
 																to={ row.to }
 															/>
+															{ row.validation && (
+																<ValidationResult
+																	validation={
+																		row.validation
+																	}
+																/>
+															) }
 														</td>
 														<td>
 															{ statusLabel(

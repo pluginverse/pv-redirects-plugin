@@ -1,7 +1,7 @@
 ---
 title: "Plan: redirect validator"
 description: "An off-by-default daily job that reports redirect destinations that no longer work."
-status: approved
+status: done
 date: 2027-01-01
 size: bounded
 specs: ["redirects"]
@@ -122,6 +122,23 @@ Runner-up: let WordPress follow redirects. It lost because those requests would 
 - [inactive] Inactive per-post redirects are not checked — no visitor reaches them — cost if wrong: low.
 - [turned off] Turning the setting off keeps the results — turning it on again must not repeat
   external requests — cost if wrong: low, one leftover option until uninstall.
+
+- [Broken tab] Add a tab instead of only a line per row — the table shows 20 rows a page, so a few
+  broken ones among thousands would stay hidden — cost if wrong: low.
+
+## Trial
+
+Development site, WordPress 7.2, 2027-01-01, `/%postname%/` permalinks for the local checks:
+
+- A published page passed; a missing page, a single-label host, and a self-redirect were broken; a
+  category archive and a wildcard were unknown.
+- Five external addresses: the first run made 3 requests, the second 3 (one address needed HEAD and
+  GET), the third and fourth none.
+- With entries aged by hand, waits grew 1, 2, 4 days (local), 1, 2, 4, 7 (broken), and 7, 14, 28, 56
+  (external).
+- The event disappeared on deactivation and when the setting was turned off, and returned on activation.
+- On multisite, network deactivation and activation covered a second site, and a path owned by that
+  site was unknown.
 
 ## Deferred
 

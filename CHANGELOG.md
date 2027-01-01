@@ -6,6 +6,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Added
+
+- Check once a day whether redirect destinations still work, and show broken ones on the PV Redirects screen, through REST, and with `wp pv-redirects validation`. This also finds destinations without a real domain, such as `http://some-section/some-page/`, and suggests the path that was probably meant. Off by default; turn on **Check destinations** in the settings. Redirects are never changed, and other websites are contacted at most 3 times a day.
+
 ## [1.3.2] - 2026-12-20
 
 ### Fixed

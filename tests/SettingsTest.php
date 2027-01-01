@@ -24,6 +24,7 @@ final class SettingsTest extends TestCase {
 			'case_sensitive' => false,
 			'preserve_qs'    => true,
 			'default_status' => 301,
+			'validate_destinations' => false,
 		], Settings::all() );
 	}
 
@@ -40,6 +41,7 @@ final class SettingsTest extends TestCase {
 			'case_sensitive' => false,
 			'preserve_qs'    => true,
 			'default_status' => 302,
+			'validate_destinations' => false,
 		], Settings::all() );
 		static::assertNull( Settings::get( 'unknown' ) );
 	}
@@ -93,6 +95,7 @@ final class SettingsTest extends TestCase {
 			'case_sensitive' => true,
 			'preserve_qs'    => true,
 			'default_status' => 301,
+			'validate_destinations' => false,
 		], get_option( 'pv_redirects_settings' ) );
 	}
 
