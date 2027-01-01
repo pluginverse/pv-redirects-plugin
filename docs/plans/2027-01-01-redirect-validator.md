@@ -1,0 +1,128 @@
+---
+title: "Plan: redirect validator"
+description: "An off-by-default daily job that reports redirect destinations that no longer work."
+status: approved
+date: 2027-01-01
+size: bounded
+specs: ["redirects"]
+---
+
+## Intent
+
+At least 53 rules on 39 live sites point to an address with no real domain, for example
+`http://some-section/some-page/`. Visitors get a browser error and nobody is told. Most look like
+page paths typed without the leading slash. Destinations also break later, when a page is removed.
+
+Success: an administrator who turns the option on sees which redirects are broken and why, and the
+site does almost no work to find out.
+
+## Acceptance criteria
+
+- Off by default. While off: no cron event, no checks, no change in REST output.
+- Turning the setting on schedules one daily event; turning it off or deactivating removes it.
+- A single-label host is reported as broken on the first run, without a query or request, with the
+  path it probably meant. The stored rule is unchanged.
+- A published page passes, a missing page is broken, and a file, archive, custom route, or wildcard
+  destination is unknown. None of them causes an HTTP request.
+- One run makes at most 3 HTTP requests, including fallback GETs and followed redirects, and at most
+  200 local lookups.
+- Each pass doubles the wait before the next check, up to a cap. A run with nothing due writes nothing.
+- One timeout is not broken. 401, 403, 429, and 5xx are never broken.
+- A changed destination is checked on the next run. Entries no rule uses are dropped.
+- Results live in a non-autoloaded option, outside `pv_redirects_map`. Uninstall removes them.
+- Switching the setting does not fire `pv/redirects/changed`.
+
+## Non-goals
+
+- Rewriting, disabling, or deleting any redirect.
+- Email or dashboard alerts, a "check now" button, or checks while saving.
+- Checking anchors, page content, or wildcard destinations that carry captured text.
+
+## Design
+
+Two classes:
+
+- `DestinationChecker` judges one destination. `classify()` sorts it, without I/O, into `settled`
+  (a verdict already), `local`, or `external`. `checkLocal()` and `checkExternal()` do the rest.
+- `DestinationValidator` owns the cron event, the state option, the schedule, and the limits.
+
+### State
+
+`pv_redirects_validation`, autoload off: `destination => {status, reason, checked, due, streak, code?}`.
+Messages are built for display, so they can be translated and reworded.
+
+### Schedule
+
+`streak` counts checks in a row with the same reason. The wait is `first wait * 2^(streak - 1)`, capped.
+
+| Destination | Passed or cannot be checked | Broken or no clear answer |
+|---|---|---|
+| Local | 1, 2, 4, 8, 16, then 30 days | 1, 2, 4, then 7 days |
+| External | 7, 14, 28, 56, then 90 days | 1, 2, 4, 8, 16, then 30 days |
+
+Due destinations run oldest first, so a backlog is worked through fairly. An entry counts as due up
+to 12 hours early, because WP-Cron runs late by a varying amount and would otherwise skip a day.
+
+### Local lookup
+
+1. Follow the site's own rules in memory. A loop is broken. Any other match passes, because the next
+   rule's destination is checked separately.
+2. `url_to_postid()` finds a published post or page: passes. It names an unpublished one: broken.
+3. Nothing found: read the matching rewrite rule. Only a rule that asks for one post or page proves
+   the page is missing. Archives, files, and custom rules are unknown.
+4. Before calling it broken, look for a similar or former slug. WordPress redirects visitors to
+   those, so the result is unknown.
+
+### External lookup
+
+`wp_safe_remote_head()`, 5 second timeout, automatic redirects off. A redirect is followed by hand so
+that each hop is counted. A 4xx other than 429, or a 501, is confirmed with a small GET, because some
+servers refuse HEAD. If the limit runs out part-way, the destination stays due and goes first next
+time with the full limit.
+
+Runner-up: let WordPress follow redirects. It lost because those requests would not be counted.
+
+### Results
+
+- Admin table: one line under each destination, and a "Broken" tab. Both only while the setting is on.
+- REST: `/redirect-entries` entries gain `validation`, and `source=broken` filters, while on.
+- WP-CLI: `wp pv-redirects validation [--status=…] [--format=…]`.
+
+## Spec delta
+
+- `docs/specs/redirects.md`: ADDED "Destination checks (opt-in)". MODIFIED the settings list, admin,
+  CLI, REST, and acceptance criteria.
+
+## Docs impact
+
+- `README.md`: feature, setting, WP-CLI command.
+- `readme.txt`: feature and a FAQ entry that discloses the outgoing requests.
+- `CHANGELOG.md`: `[Unreleased]` entry.
+
+## Decisions
+
+- [0016: Check redirect destinations in an opt-in daily cron that only reports](../decisions/0016-opt-in-destination-validator.md)
+
+## Tasks
+
+1. Commit this plan and ADR-0016.
+2. Add the validator, setting, REST, WP-CLI, admin UI, tests, and docs in one commit.
+3. Try it in the development site and record the result here.
+
+## Rulings
+
+- [schedule sync] Sync the cron event inside `RedirectMap::rebuild()` — every settings write and
+  activation already ends there, so no request needs a new hook; a site that sets the flag through
+  the `pv/redirects/settings` filter runs `wp pv-redirects rebuild` once — cost if wrong: low.
+- [off means one read] The admin list request reads the autoloaded settings option to see that the
+  flag is off — this is a query only if settings were never saved and there is no object cache, and
+  only on that admin request — cost if wrong: low.
+- [kill switch] Checks do not depend on `enabled` — a migrated site can be checked before its
+  redirects go live — cost if wrong: low.
+- [inactive] Inactive per-post redirects are not checked — no visitor reaches them — cost if wrong: low.
+- [turned off] Turning the setting off keeps the results — turning it on again must not repeat
+  external requests — cost if wrong: low, one leftover option until uninstall.
+
+## Deferred
+
+- None.
