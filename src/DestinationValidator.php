@@ -6,12 +6,14 @@ use function __;
 use function array_intersect_key;
 use function asort;
 use function count;
+use function delete_option;
 use function get_option;
 use function get_sites;
 use function gmdate;
 use function in_array;
 use function is_array;
 use function is_multisite;
+use function is_numeric;
 use function min;
 use function restore_current_blog;
 use function switch_to_blog;
@@ -40,6 +42,14 @@ final class DestinationValidator {
 	public const CRON_HOOK = 'pv_redirects_validate_destinations';
 
 	private const OPTION = 'pv_redirects_validation';
+
+	/** When "Check all" was started; exists only while it is at work. */
+	private const CHECK_ALL_OPTION = 'pv_redirects_check_all_started';
+
+	private const LOCK_OPTION = 'pv_redirects_validation_lock';
+
+	/** Well above the longest run, so only a run that died loses its lock. */
+	private const LOCK_SECONDS = 5 * MINUTE_IN_SECONDS;
 
 	/** One-time event behind "Check all"; each batch schedules the next while work is left. */
 	public const CHECK_ALL_HOOK = 'pv_redirects_check_all_destinations';
@@ -82,10 +92,8 @@ final class DestinationValidator {
 			wp_schedule_event( time(), 'daily', self::CRON_HOOK );
 		} elseif ( ! $is_enabled && $is_scheduled ) {
 			wp_clear_scheduled_hook( self::CRON_HOOK );
-		}
-
-		if ( ! $is_enabled && self::isCheckAllRunning() ) {
 			wp_clear_scheduled_hook( self::CHECK_ALL_HOOK );
+			delete_option( self::CHECK_ALL_OPTION );
 		}
 	}
 
@@ -107,61 +115,123 @@ final class DestinationValidator {
 			return;
 		}
 
-		// The batches cover everything that is due; running both would add up to a burst.
-		if ( ! self::isCheckAllRunning() ) {
-			self::checkDue( self::MAX_REQUESTS_PER_DAILY_RUN );
-		}
-	}
-
-	/** "Check all" cron callback: one batch, then another later if anything is still due. */
-	public static function runCheckAllBatch(): void {
-		if ( ! self::isEnabled() ) {
-			self::syncSchedule( false );
+		// The batches cover every destination; running both would add up to a burst.
+		if ( self::isCheckAllRunning() ) {
+			self::resumeCheckAll();
 
 			return;
 		}
 
-		if ( self::checkDue( self::MAX_REQUESTS_PER_BATCH ) > 0 ) {
+		self::checkDue( self::MAX_REQUESTS_PER_DAILY_RUN, null );
+	}
+
+	/** "Check all" cron callback: one batch, then another later while anything is left. */
+	public static function runCheckAllBatch(): void {
+		$started_at = self::checkAllStartedAt();
+
+		if ( $started_at === null || ! self::isEnabled() ) {
+			return;
+		}
+
+		if ( self::checkDue( self::MAX_REQUESTS_PER_BATCH, $started_at ) === 0 ) {
+			delete_option( self::CHECK_ALL_OPTION );
+		} elseif ( wp_next_scheduled( self::CHECK_ALL_HOOK ) === false ) {
 			wp_schedule_single_event( time() + self::SECONDS_BETWEEN_BATCHES, self::CHECK_ALL_HOOK );
 		}
 	}
 
 	/**
-	 * Make every destination due and start checking in batches. Does nothing while a previous
-	 * start is still at work, so a second click cannot repeat finished requests.
+	 * Start checking everything in batches. Does nothing while a previous start is still at
+	 * work, so a second click cannot repeat finished requests. Only the start time is stored:
+	 * whatever was last checked before it is left to do, and a run in progress cannot
+	 * overwrite that.
 	 */
 	public static function startCheckAll(): void {
-		if ( self::isCheckAllRunning() ) {
-			return;
+		if ( ! self::isCheckAllRunning() ) {
+			update_option( self::CHECK_ALL_OPTION, time(), false );
 		}
 
-		$entries = self::load();
-
-		foreach ( $entries as $destination => $entry ) {
-			$entries[$destination]['due'] = 0;
-		}
-
-		update_option( self::OPTION, $entries, false );
-		wp_schedule_single_event( time(), self::CHECK_ALL_HOOK );
+		self::resumeCheckAll();
 	}
 
 	public static function isCheckAllRunning(): bool {
-		return wp_next_scheduled( self::CHECK_ALL_HOOK ) !== false;
+		return self::checkAllStartedAt() !== null;
 	}
 
-	/** How many distinct destinations are due for a check. */
+	/** How many distinct destinations wait for a check, by "Check all" while it runs. */
 	public static function countDue(): int {
 		$map = RedirectMap::getShape();
 
-		return $map['v'] === 0 ? 0 : count( self::dueDestinations( self::destinations( $map ), self::load(), time() ) );
+		return $map['v'] === 0 ? 0 : count( self::dueDestinations( self::destinations( $map ), self::load(), time(), self::checkAllStartedAt() ) );
+	}
+
+	private static function checkAllStartedAt(): ?int {
+		$started_at = get_option( self::CHECK_ALL_OPTION, null );
+
+		return is_numeric( $started_at ) ? (int) $started_at : null;
+	}
+
+	/** Schedule the next batch now, unless one is waiting or working. Also repairs a lost event. */
+	private static function resumeCheckAll(): void {
+		if ( wp_next_scheduled( self::CHECK_ALL_HOOK ) === false && ! self::isLocked() ) {
+			wp_schedule_single_event( time(), self::CHECK_ALL_HOOK );
+		}
+	}
+
+	private static function isLocked(): bool {
+		global $wpdb;
+
+		// Read past the object cache: another process may hold the lock.
+		$locked_at = $wpdb->get_var( $wpdb->prepare( "SELECT option_value FROM {$wpdb->options} WHERE option_name = %s", self::LOCK_OPTION ) ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery
+
+		return is_numeric( $locked_at ) && (int) $locked_at > time() - self::LOCK_SECONDS;
+	}
+
+	/** One run at a time: two would exceed the limits and overwrite each other's results. */
+	private static function acquireLock(): bool {
+		global $wpdb;
+
+		if ( self::isLocked() ) {
+			return false;
+		}
+
+		self::releaseLock(); // Left behind by a run that died.
+
+		// INSERT IGNORE lets only one process win, like WP_Upgrader::create_lock().
+		return (bool) $wpdb->query( $wpdb->prepare( "INSERT IGNORE INTO {$wpdb->options} ( option_name, option_value, autoload ) VALUES ( %s, %s, 'no' )", self::LOCK_OPTION, (string) time() ) ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery
+	}
+
+	private static function releaseLock(): void {
+		global $wpdb;
+
+		$wpdb->delete( $wpdb->options, [ 'option_name' => self::LOCK_OPTION ] ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery
+	}
+
+	/**
+	 * Check what is due while holding the lock.
+	 *
+	 * @param  int|null  $check_all_started_at  Null for the daily schedule.
+	 *
+	 * @return int|null How many destinations are left; null when another run is at work.
+	 */
+	private static function checkDue( int $requests_left, ?int $check_all_started_at ): ?int {
+		if ( ! self::acquireLock() ) {
+			return null;
+		}
+
+		try {
+			return self::checkDueLocked( $requests_left, $check_all_started_at );
+		} finally {
+			self::releaseLock();
+		}
 	}
 
 	/**
 	 * Check what is due, within the limits, and save only when something changed.
 	 *
-	 * @return int How many destinations are still due.
+	 * @return int How many destinations are left.
 	 */
-	private static function checkDue( int $requests_left ): int {
+	private static function checkDueLocked( int $requests_left, ?int $check_all_started_at ): int {
 		$map = RedirectMap::getShape();
 
 		if ( $map['v'] === 0 ) {
@@ -175,7 +245,7 @@ final class DestinationValidator {
 		$entries           = array_intersect_key( $stored, $destinations );
 		$local_checks_left = self::MAX_LOCAL_CHECKS_PER_RUN;
 
-		foreach ( self::dueDestinations( $destinations, $entries, $now ) as $destination => $unused ) {
+		foreach ( self::dueDestinations( $destinations, $entries, $now, $check_all_started_at ) as $destination => $unused ) {
 			$classified   = DestinationChecker::classify( (string) $destination );
 			$previous     = $entries[$destination] ?? null;
 			$used_request = false;
@@ -195,9 +265,10 @@ final class DestinationValidator {
 
 					if ( $confirmed === null ) {
 						// Still due, but behind the others, so waiting entries cannot use up every lookup.
-						$entries[$destination] = $previous !== null && $previous['status'] === 'broken'
+						// An earlier answer stands until the next one, except that the page was there.
+						$entries[$destination] = $previous !== null && $previous['reason'] !== 'found'
 							? [ 'due' => $now ] + $previous
-							: $verdict + [ 'checked' => $now, 'due' => $now, 'streak' => 1 ];
+							: $verdict + [ 'checked' => 0, 'due' => $now, 'streak' => 1 ];
 						continue;
 					}
 
@@ -221,24 +292,28 @@ final class DestinationValidator {
 			update_option( self::OPTION, $entries, false );
 		}
 
-		return count( self::dueDestinations( $destinations, $entries, $now ) );
+		return count( self::dueDestinations( $destinations, $entries, $now, $check_all_started_at ) );
 	}
 
 	/**
-	 * What is due, longest overdue first, so a backlog is worked through evenly.
+	 * What is due, longest overdue first, so a backlog is worked through evenly. "Check all"
+	 * goes by the last check instead of the schedule, so each destination gets one turn.
 	 *
 	 * @param  array<array-key, true>   $destinations
 	 * @param  array<array-key, Entry>  $entries
 	 *
 	 * @return array<array-key, int>
 	 */
-	private static function dueDestinations( array $destinations, array $entries, int $now ): array {
+	private static function dueDestinations( array $destinations, array $entries, int $now, ?int $check_all_started_at ): array {
 		$due = [];
 
 		foreach ( $destinations as $destination => $unused ) {
 			$due_at = $entries[$destination]['due'] ?? 0;
+			$is_due = $check_all_started_at === null
+				? $due_at <= $now + self::EARLY_SECONDS
+				: ( $entries[$destination]['checked'] ?? 0 ) < $check_all_started_at;
 
-			if ( $due_at <= $now + self::EARLY_SECONDS ) {
+			if ( $is_due ) {
 				$due[$destination] = $due_at;
 			}
 		}
@@ -282,7 +357,7 @@ final class DestinationValidator {
 		return [
 			'status'        => $entry['status'],
 			'message'       => DestinationChecker::describe( $destination, $entry['reason'], $entry['code'] ?? 0 ),
-			'checked_at'    => gmdate( 'Y-m-d\TH:i:s\Z', $entry['checked'] ),
+			'checked_at'    => $entry['checked'] > 0 ? gmdate( 'Y-m-d\TH:i:s\Z', $entry['checked'] ) : null,
 			// Null when it is due already.
 			'next_check_at' => $entry['due'] > time() ? gmdate( 'Y-m-d\TH:i:s\Z', $entry['due'] ) : null,
 		];

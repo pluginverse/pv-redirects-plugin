@@ -189,6 +189,15 @@ export default function RedirectsManager( { pushNotice } ) {
 			const loaded = Array.isArray( data.entries ) ? data.entries : [];
 			const returnedTotal = data.total ?? loaded.length;
 
+			// Fixing the last row of the Broken tab's last page leaves that page empty.
+			if ( loaded.length === 0 && targetPage > 1 && returnedTotal > 0 ) {
+				await load(
+					targetSource,
+					Math.ceil( returnedTotal / ( data.per_page ?? 20 ) )
+				);
+				return;
+			}
+
 			setRows( loaded );
 			setTotal( returnedTotal );
 			setCounts( {

@@ -118,13 +118,16 @@ redirect manager — CLI-first, no jQuery, wildcard-capable.
   request: 7 to 90 days when it passes or cannot be checked, 1 to 30 days when broken or unclear.
   Checks less than 12 hours apart count once. A destination is due up to 12 hours
   early, because WP-Cron runs late by a varying amount.
-- "Check all" (Broken tab, `wp pv-redirects check-all`, `POST /validation/check-all`) makes every
-  destination due and schedules a one-time event, `pv_redirects_check_all_destinations`. Each batch
-  makes at most 5 HTTP requests and 200 local lookups, and schedules another 15 minutes later while
-  anything is due. Starting it while a batch is scheduled changes nothing. The daily run skips itself
-  meanwhile. Turning the setting off, deactivating, and uninstalling stop it.
-- `broken`: a host without a dot that is not the site's own host (the message suggests the path it
-  was probably meant to be); a loop through the site's own rules; HTTP 404 or 410 confirmed by GET;
+- "Check all" (Broken tab, `wp pv-redirects check-all`, `POST /validation/check-all`) records the
+  start time and schedules a one-time event, `pv_redirects_check_all_destinations`. Each batch
+  makes at most 5 HTTP requests and 200 local lookups, and schedules another 15 minutes later until
+  every destination was checked once since the start. Starting it again meanwhile changes nothing. The
+  daily run only makes sure that a batch is scheduled meanwhile. Turning the setting off, deactivating, and uninstalling stop it.
+- One run works at a time, guarded by the lock option `pv_redirects_validation_lock`, which expires
+  after 5 minutes.
+- `broken`: text that is not a valid web address; a host without a dot that is not the site's own host (the message suggests the path it
+  was probably meant to be); a loop through the site's own rules, followed as a
+  visitor would meet them, query string included; HTTP 404 or 410 confirmed by GET;
   no answer in three checks in a row.
 - `ok`: a published post or page, the home page, another redirect rule, or any 2xx or 3xx answer.
   Redirects are not followed.
@@ -133,7 +136,7 @@ redirect manager — CLI-first, no jQuery, wildcard-capable.
   status, one or two checks without an answer, and addresses WordPress refuses to contact.
 - Local addresses are looked up in the database. Only where WordPress would show a single post or page
   and none is published does one GET to the site itself decide. Until a request is available the
-  destination stays due and keeps an earlier `broken` result.
+  destination stays due and keeps its earlier result, unless that was a published page.
 - External addresses use `wp_safe_remote_head()` with a 5 second timeout; a 4xx other than 429, or a
   501, is confirmed with a GET limited to 1 KB. If the limit runs out part-way, the destination stays
   due.

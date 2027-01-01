@@ -7,6 +7,7 @@ use function array_diff;
 use function array_intersect;
 use function array_keys;
 use function array_merge;
+use function checkdnsrr;
 use function explode;
 use function file_exists;
 use function get_current_blog_id;
@@ -48,6 +49,9 @@ use function wp_sanitize_redirect;
  * (docs/decisions/0016). Called only from cron, never on the front-end read path.
  *
  * @phpstan-import-type Map from RedirectMap
+ * @phpstan-import-type ExactRule from RedirectMap
+ * @phpstan-import-type PostRule from RedirectMap
+ * @phpstan-import-type WildcardRule from Matcher
  *
  * @phpstan-type Verdict array{status: 'ok'|'broken'|'unknown', reason: string, code?: int}
  * @phpstan-type Classified array{kind: 'settled', verdict: Verdict}|array{kind: 'local', url: string, path: string, query: string}|array{kind: 'external', url: string}
@@ -142,12 +146,12 @@ final class DestinationChecker {
 			return [ 'status' => 'unknown', 'reason' => 'outside_site' ];
 		}
 
-		// Redirects never run for these addresses, and no post lives there.
+		// No post lives there.
 		if ( preg_match( '#^/(?:wp-admin|wp-includes|wp-content|'.preg_quote( rest_get_url_prefix(), '#' ).')(?:/|$)#i', $path ) === 1 ) {
 			return [ 'status' => 'unknown', 'reason' => 'not_a_page' ];
 		}
 
-		$through_rules = self::followRules( $path, $query, $map );
+		$through_rules = self::followRules( $url, $path, $query, $map );
 
 		if ( $through_rules !== null ) {
 			return $through_rules;
@@ -322,11 +326,11 @@ final class DestinationChecker {
 	 *
 	 * @return Verdict|null
 	 */
-	private static function followRules( string $path, string $query, array $map ): ?array {
+	private static function followRules( string $url, string $path, string $query, array $map ): ?array {
 		$visited = [];
 
 		for ( $hop = 0; $hop < self::MAX_REDIRECT_HOPS; ++$hop ) {
-			$match = RedirectHandler::matchPath( $map, $path, $query );
+			$match = self::skipsRules( $url, $path, $query ) ? null : self::matchRule( $path, $query, $map );
 
 			if ( $match === null ) {
 				return $hop === 0 ? null : [ 'status' => 'ok', 'reason' => 'redirect' ];
@@ -340,17 +344,48 @@ final class DestinationChecker {
 
 			$visited[$address] = true;
 
-			$next = self::classify( Matcher::resolveDestination( $match['rule']['to'], $match['captures'], home_url() ) );
+			$next = self::classify( RedirectHandler::destinationUrl( $map, $query, $match['rule'], $match['captures'] ) );
 
 			if ( $next['kind'] !== 'local' ) {
 				return [ 'status' => 'ok', 'reason' => 'redirect' ];
 			}
 
+			$url   = $next['url'];
 			$path  = $next['path'];
 			$query = $next['query'];
 		}
 
 		return [ 'status' => 'broken', 'reason' => 'loop' ];
+	}
+
+	/**
+	 * The rule a visitor would meet: by address, else by post ID as in
+	 * RedirectHandler::templateRedirect().
+	 *
+	 * @param  Map  $map
+	 *
+	 * @return array{rule: ExactRule|WildcardRule|PostRule, captures: array<string, string>}|null
+	 */
+	private static function matchRule( string $path, string $query, array $map ): ?array {
+		$match = RedirectHandler::matchPath( $map, $path, $query );
+
+		if ( $match !== null || preg_match( '#(?:^|&)(?:p|page_id|attachment_id)=(\d+)#', $query, $matches ) !== 1 ) {
+			return $match;
+		}
+
+		$rule = $map['posts'][(int) $matches[1]] ?? null;
+
+		return $rule === null ? null : [ 'rule' => $rule, 'captures' => [] ];
+	}
+
+	/** Addresses RedirectHandler leaves alone, so a chain of redirects ends there. */
+	private static function skipsRules( string $url, string $path, string $query ): bool {
+		parse_str( $query, $query_vars );
+
+		return preg_match( '#^/(?:wp-admin|'.preg_quote( rest_get_url_prefix(), '#' ).')(?:/|$)#i', $path ) === 1
+			|| ( $query_vars['action'] ?? '' ) === 'no-redirect'
+			|| ( $query_vars['rest_route'] ?? '' ) !== ''
+			|| self::belongsToAnotherSite( $url );
 	}
 
 	/** An unresolved path that the web server may answer without WordPress. */
@@ -404,7 +439,8 @@ final class DestinationChecker {
 
 	/**
 	 * Tell "this server may not ask" from "nobody answered". wp_http_validate_url() also fails
-	 * when a host name does not resolve, which is a missing answer.
+	 * when a host name does not resolve, which is a missing answer, and for IPv6, which it
+	 * does not support.
 	 */
 	private static function isRequestForbidden( string $url, string $error_code ): bool {
 		if ( $error_code === 'http_request_not_executed' ) {
@@ -417,7 +453,10 @@ final class DestinationChecker {
 
 		$host = (string) wp_parse_url( $url, PHP_URL_HOST );
 
-		return preg_match( '#^[\d.]+$#', $host ) === 1 || gethostbyname( $host ) !== $host;
+		return str_starts_with( $host, '[' )
+			|| preg_match( '#^[\d.]+$#', $host ) === 1
+			|| gethostbyname( $host ) !== $host
+			|| checkdnsrr( $host, 'AAAA' );
 	}
 
 	/**

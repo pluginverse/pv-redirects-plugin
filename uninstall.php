@@ -9,7 +9,8 @@
  * Removes everything the plugin wrote:
  *
  * - Options: pv_redirects, pv_redirects_map, pv_redirects_settings,
- *   pv_redirects_validation.
+ *   pv_redirects_validation, pv_redirects_validation_lock,
+ *   pv_redirects_check_all_started.
  * - Cron events: pv_redirects_validate_destinations,
  *   pv_redirects_check_all_destinations.
  * - Post meta: _pv_redirect_to, _pv_redirect_status, _pv_redirect_active
@@ -38,6 +39,8 @@ function pv_redirects_delete_site_data(): void {
     delete_option( 'pv_redirects_map' );
     delete_option( 'pv_redirects_settings' );
     delete_option( 'pv_redirects_validation' );
+    delete_option( 'pv_redirects_validation_lock' );
+    delete_option( 'pv_redirects_check_all_started' );
 
     wp_clear_scheduled_hook( 'pv_redirects_validate_destinations' );
     wp_clear_scheduled_hook( 'pv_redirects_check_all_destinations' );

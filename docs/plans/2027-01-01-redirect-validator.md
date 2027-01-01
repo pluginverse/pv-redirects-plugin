@@ -60,8 +60,8 @@ Messages are built for display, so they can be translated and reworded.
 
 | Destination | Passed or cannot be checked | Broken or no clear answer |
 |---|---|---|
-| Local | 1, 2, 4, 8, 16, then 30 days | 1, 2, 4, then 7 days |
-| External | 7, 14, 28, 56, then 90 days | 1, 2, 4, 8, 16, then 30 days |
+| Settled without a request | 1, 2, 4, 8, 16, then 30 days | 1, 2, 4, then 7 days |
+| Settled by a request | 7, 14, 28, 56, then 90 days | 1, 2, 4, 8, 16, then 30 days |
 
 Due destinations run oldest first, so a backlog is worked through fairly. An entry counts as due up
 to 12 hours early, because WP-Cron runs late by a varying amount and would otherwise skip a day.
@@ -74,7 +74,7 @@ to 12 hours early, because WP-Cron runs late by a varying amount and would other
 3. Nothing found: read the matching rewrite rule. Archives, files, and custom rules are unknown.
 4. A rule that asks for one post or page suggests a missing page. One GET to the site itself decides.
    This also covers pages made by plugins and WordPress's own redirects to similar or former slugs.
-   Until a request is available the result is unknown, unless it was already broken.
+   Until a request is available an earlier result stands, unless it was a published page.
 
 ### External lookup
 
@@ -84,9 +84,10 @@ out part-way, the destination stays due.
 
 ### Check all
 
-Starting it marks every entry as due and schedules one event, `pv_redirects_check_all_destinations`.
-Each batch runs the same code as the daily check with a limit of 5 requests, then schedules the next
-batch if anything is still due. The daily run skips itself meanwhile, so the two never add up. A repeat
+Starting it stores the start time and schedules one event, `pv_redirects_check_all_destinations`.
+Each batch runs the same code as the daily check with a limit of 5 requests, for destinations last
+checked before the start, then schedules the next batch if any are left. The daily run skips itself
+meanwhile, and a lock allows one run at a time, so limits never add up. A repeat
 check within 12 hours does not lengthen the wait or count as another silent check: clicking the button
 several times is not evidence over time.
 
@@ -156,6 +157,13 @@ Development site, WordPress 7.2, 2027-01-01, `/%postname%/` permalinks for the l
 - "Check all" with nine destinations: the first batch made 5 requests and scheduled the next 15
   minutes later; the second made the last 3 and scheduled nothing. The button in the Broken tab
   started it and then showed the number left.
+
+## Review
+
+Gemini Neon, 2027-01-01, reported nine defects; all were confirmed and fixed with tests where code
+changed: overlapping runs, IPv6 called broken, loops that ignored query strings and bypassed addresses,
+results lost while waiting for a request, `counts.broken` while off, an empty last page in the Broken
+tab, a long "Check all" repeating entries, a post redirecting to its own ID, and stale docs.
 
 ## Deferred
 

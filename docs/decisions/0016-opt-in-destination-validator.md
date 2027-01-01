@@ -53,7 +53,7 @@ We will check destinations in one daily cron event that exists only while the
   or more). "Check all" does it in about 5 hours.
 - An address that redirects to a page that no longer exists passes.
 - A page deleted just after it passed can go unreported until its next check, up to 30 days for
-  local and 90 days for external addresses.
+  addresses settled in the database and 90 days for those settled by a request.
 - A server that cannot make outgoing requests reports external addresses as unanswered. The message
   says so.
 - The `validation` field in REST and the WP-CLI columns are public interfaces.

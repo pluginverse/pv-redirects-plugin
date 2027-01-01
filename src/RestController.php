@@ -379,7 +379,12 @@ final class RestController {
 		// Null while destination checks are off: the response then carries nothing about them.
 		$validation = DestinationValidator::isEnabled() ? DestinationValidator::load() : null;
 
-		if ( $validation !== null || $source === 'broken' ) {
+		if ( $validation === null && $source === 'broken' ) {
+			$standalone_rows = [];
+			$post_rows       = [];
+		}
+
+		if ( $validation !== null ) {
 			$is_broken         = static fn ( array $row ): bool => ( $row['active'] ?? true ) && ( $validation[$row['to']]['status'] ?? '' ) === 'broken';
 			$broken_standalone = array_filter( $standalone_rows, $is_broken );
 			$broken_posts      = array_values( array_filter( $post_rows, $is_broken ) );

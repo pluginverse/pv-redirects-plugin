@@ -81,7 +81,7 @@ A daily cron event then looks for destinations that no longer work. Results appe
 - **On other sites:** any 2xx or 3xx answer passes.
 - **Few requests:** at most 3 HTTP requests a day, so a long list takes weeks to get through once.
 - **Check all:** the button in the **Broken** tab, or [`wp pv-redirects check-all`](#wp-pv-redirects-check-all), checks everything again in the background, at most 5 requests every 15 minutes.
-- **Less and less often:** each time a destination passes, the wait doubles, up to 30 days for this site and 90 days for others. Edit a destination and it is checked on the next run.
+- **Less and less often:** each time a destination passes, the wait doubles, up to 30 days when a database lookup was enough and 90 days when it took a request. Edit a destination and it is checked on the next run.
 - **Broken or not confirmed:** a timeout, a refusal, or a server error is not proof that a page is gone. Such destinations, files, archives, and wildcards show as not confirmed.
 
 If you set the flag with the `pv/redirects/settings` filter instead, run `wp pv-redirects rebuild` once to add or remove the cron event.
