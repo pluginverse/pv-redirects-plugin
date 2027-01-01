@@ -3,7 +3,7 @@ title: "0016: Check redirect destinations in an opt-in daily cron that only repo
 description: "An off-by-default daily job checks each distinct destination on a back-off schedule, stores results in its own non-autoloaded option, and never edits a redirect."
 status: accepted
 date: 2027-01-01
-decision-makers: "Spenser Hale (request), Claude (design; no human in the loop)"
+decision-makers: "Spenser Hale (request and rulings), Claude (design)"
 ---
 
 ## Context
@@ -34,13 +34,15 @@ We will check destinations in one daily cron event that exists only while the
 `validate_destinations` setting is on, keep the results in the non-autoloaded option
 `pv_redirects_validation` keyed by destination, and only ever report.
 
-- **Three verdicts.** `broken` needs evidence: no real domain, a redirect loop, no published page
-  behind an address that WordPress resolves to a single page or post, HTTP 404 or 410, or three
-  checks in a row without any answer. Everything that cannot be proved either way is `unknown`.
-- **Local addresses never cause an HTTP request.** They are resolved with core's rewrite rules and
-  queries.
-- **External traffic is capped by request, not by address**: at most 3 HTTP requests per run,
-  counting GET fallbacks and followed redirects.
+- **Three verdicts.** `broken` needs evidence: no real domain, a redirect loop, HTTP 404 or 410, or
+  three checks in a row without any answer. Everything that cannot be proved either way is `unknown`.
+- **Any 2xx or 3xx answer passes** (Spenser's ruling). Redirects are not followed.
+- **Local addresses are looked up in the database first.** Only when that suggests a missing page
+  does one request to the site itself decide, so a page a plugin generates is not called broken.
+- **Traffic is capped by request, not by address**: at most 3 HTTP requests per daily run, counting
+  GET fallbacks and requests to the site itself.
+- **"Check all" is paced, not a burst** (Spenser's ruling): a one-time event checks everything again
+  with at most 5 requests, and schedules another 15 minutes later until nothing is left.
 - **The setting stays out of the map snapshot**, so switching it does not fire
   `pv/redirects/changed` and make cache plugins purge a site whose redirects did not change.
 
@@ -48,19 +50,17 @@ We will check destinations in one daily cron event that exists only while the
 
 - With the setting off there is no cron event and no check.
 - A site with many external destinations needs many days for a first pass (100 addresses: 34 days
-  or more). That is the price of the cap.
+  or more). "Check all" does it in about 5 hours.
+- An address that redirects to a page that no longer exists passes.
 - A page deleted just after it passed can go unreported until its next check, up to 30 days for
   local and 90 days for external addresses.
-- A page that a plugin produces without a rewrite rule or a post looks missing and is reported as
-  broken. Nothing is changed because of it.
 - A server that cannot make outgoing requests reports external addresses as unanswered. The message
   says so.
 - The `validation` field in REST and the WP-CLI columns are public interfaces.
 
 ## Revisit when
 
-Sites need external coverage faster than 3 requests a day, virtual pages cause regular false
-reports, or the state option grows past a size that is comfortable in one row.
+Redirects that end at a missing page go unnoticed often enough to matter, or the state option grows past a size that is comfortable in one row.
 
 ## Links
 

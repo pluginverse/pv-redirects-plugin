@@ -1,7 +1,7 @@
 ---
 title: "Plan: redirect validator"
 description: "An off-by-default daily job that reports redirect destinations that no longer work."
-status: done
+status: in-progress
 date: 2027-01-01
 size: bounded
 specs: ["redirects"]
@@ -22,10 +22,13 @@ site does almost no work to find out.
 - Turning the setting on schedules one daily event; turning it off or deactivating removes it.
 - A single-label host is reported as broken on the first run, without a query or request, with the
   path it probably meant. The stored rule is unchanged.
-- A published page passes, a missing page is broken, and a file, archive, custom route, or wildcard
-  destination is unknown. None of them causes an HTTP request.
-- One run makes at most 3 HTTP requests, including fallback GETs and followed redirects, and at most
-  200 local lookups.
+- A published page passes, and a file, archive, custom route, or wildcard destination is unknown.
+  None of them causes an HTTP request.
+- A local page missing from the database is broken only after the site itself answers 404 or 410.
+- Any 2xx or 3xx answer passes.
+- One daily run makes at most 3 HTTP requests, including fallback GETs, and at most 200 local lookups.
+- "Check all" in the Broken tab and in WP-CLI checks everything again, at most 5 requests at a time,
+  15 minutes apart, and stops when nothing is left. Starting it twice does not start over.
 - Each pass doubles the wait before the next check, up to a cap. A run with nothing due writes nothing.
 - One timeout is not broken. 401, 403, 429, and 5xx are never broken.
 - A changed destination is checked on the next run. Entries no rule uses are dropped.
@@ -35,7 +38,7 @@ site does almost no work to find out.
 ## Non-goals
 
 - Rewriting, disabling, or deleting any redirect.
-- Email or dashboard alerts, a "check now" button, or checks while saving.
+- Email or dashboard alerts, or checks while saving.
 - Checking anchors, page content, or wildcard destinations that carry captured text.
 
 ## Design
@@ -67,26 +70,34 @@ to 12 hours early, because WP-Cron runs late by a varying amount and would other
 
 1. Follow the site's own rules in memory. A loop is broken. Any other match passes, because the next
    rule's destination is checked separately.
-2. `url_to_postid()` finds a published post or page: passes. It names an unpublished one: broken.
-3. Nothing found: read the matching rewrite rule. Only a rule that asks for one post or page proves
-   the page is missing. Archives, files, and custom rules are unknown.
-4. Before calling it broken, look for a similar or former slug. WordPress redirects visitors to
-   those, so the result is unknown.
+2. `url_to_postid()` finds a published post or page: passes.
+3. Nothing found: read the matching rewrite rule. Archives, files, and custom rules are unknown.
+4. A rule that asks for one post or page suggests a missing page. One GET to the site itself decides.
+   This also covers pages made by plugins and WordPress's own redirects to similar or former slugs.
+   Until a request is available the result is unknown, unless it was already broken.
 
 ### External lookup
 
-`wp_safe_remote_head()`, 5 second timeout, automatic redirects off. A redirect is followed by hand so
-that each hop is counted. A 4xx other than 429, or a 501, is confirmed with a small GET, because some
-servers refuse HEAD. If the limit runs out part-way, the destination stays due and goes first next
-time with the full limit.
+`wp_safe_remote_head()`, 5 second timeout, redirects not followed. Any 2xx or 3xx passes. A 4xx other
+than 429, or a 501, is confirmed with a small GET, because some servers refuse HEAD. If the limit runs
+out part-way, the destination stays due.
 
-Runner-up: let WordPress follow redirects. It lost because those requests would not be counted.
+### Check all
+
+Starting it marks every entry as due and schedules one event, `pv_redirects_check_all_destinations`.
+Each batch runs the same code as the daily check with a limit of 5 requests, then schedules the next
+batch if anything is still due. The daily run skips itself meanwhile, so the two never add up. A repeat
+check within 12 hours does not lengthen the wait or count as another silent check: clicking the button
+several times is not evidence over time.
+
+Runner-up: one long-running job with pauses. It lost because PHP time limits would end it.
 
 ### Results
 
 - Admin table: one line under each destination, and a "Broken" tab. Both only while the setting is on.
 - REST: `/redirect-entries` entries gain `validation`, and `source=broken` filters, while on.
-- WP-CLI: `wp pv-redirects validation [--status=…] [--format=…]`.
+- WP-CLI: `wp pv-redirects validation [--status=…] [--format=…]` and `wp pv-redirects check-all`.
+- REST: `POST /validation/check-all`; `/redirect-entries` gains `check_all` with the progress, while on.
 
 ## Spec delta
 
@@ -108,6 +119,8 @@ Runner-up: let WordPress follow redirects. It lost because those requests would 
 1. Commit this plan and ADR-0016.
 2. Add the validator, setting, REST, WP-CLI, admin UI, tests, and docs in one commit.
 3. Try it in the development site and record the result here.
+4. Add "check all", pass every 2xx and 3xx, and confirm missing local pages with a request.
+5. Review by CodeRabbit and Gemini Neon.
 
 ## Rulings
 
