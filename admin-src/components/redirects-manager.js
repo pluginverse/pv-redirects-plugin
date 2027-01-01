@@ -12,6 +12,7 @@ import {
 	deletePostRedirect,
 	deleteRedirect,
 	listRedirectEntries,
+	startCheckAll,
 	updatePostRedirect,
 	updateRedirect,
 } from '../api';
@@ -67,6 +68,44 @@ function Destination( { to } ) {
 	);
 }
 
+const VALIDATION_LABELS = {
+	ok: __( 'Works', 'pv-redirects' ),
+	broken: __( 'Broken', 'pv-redirects' ),
+	unknown: __( 'Not confirmed', 'pv-redirects' ),
+};
+
+/**
+ * What the opt-in destination check found, below the destination.
+ *
+ * @param {Object} props
+ * @param {Object} props.validation Result from the REST entry.
+ */
+function ValidationResult( { validation } ) {
+	const label = VALIDATION_LABELS[ validation.status ];
+	const isBroken = validation.status === 'broken';
+
+	return (
+		<div className="description">
+			{ label && (
+				<strong style={ isBroken ? { color: '#b32d2e' } : undefined }>
+					{ label }:{ ' ' }
+				</strong>
+			) }
+			{ validation.message }
+			{ validation.checked_at && (
+				<>
+					{ ' ' }
+					{ sprintf(
+						/* translators: %s: date of the last check. */
+						__( 'Checked %s.', 'pv-redirects' ),
+						new Date( validation.checked_at ).toLocaleDateString()
+					) }
+				</>
+			) }
+		</div>
+	);
+}
+
 /**
  * Source cell content: "Standalone" for option-stored rules, or `<Post Type>: <Title>`
  * (linked to the WordPress editor when available) plus inactive/unpublished status labels
@@ -111,7 +150,7 @@ function SourceCell( { row } ) {
 	);
 }
 
-export default function RedirectsManager( { pushNotice } ) {
+export default function RedirectsManager( { pushNotice, settingsVersion } ) {
 	const [ activeSource, setActiveSource ] = useState( 'all' );
 	const [ rows, setRows ] = useState( [] );
 	const [ total, setTotal ] = useState( 0 );
@@ -120,6 +159,8 @@ export default function RedirectsManager( { pushNotice } ) {
 		standalone: 0,
 		post: 0,
 	} );
+	const [ checkAll, setCheckAll ] = useState( null );
+	const [ isStartingCheckAll, setIsStartingCheckAll ] = useState( false );
 	const [ hasLoaded, setHasLoaded ] = useState( false );
 	const [ page, setPage ] = useState( 1 );
 	const [ totalPages, setTotalPages ] = useState( 1 );
@@ -130,6 +171,8 @@ export default function RedirectsManager( { pushNotice } ) {
 	const [ confirmingDeleteKey, setConfirmingDeleteKey ] = useState( '' );
 	const [ deletingKey, setDeletingKey ] = useState( '' );
 	const loadId = useRef( 0 );
+	const currentView = useRef();
+	currentView.current = { source: activeSource, page };
 
 	const load = useCallback( async ( targetSource, targetPage ) => {
 		const requestId = loadId.current + 1;
@@ -148,13 +191,24 @@ export default function RedirectsManager( { pushNotice } ) {
 			const loaded = Array.isArray( data.entries ) ? data.entries : [];
 			const returnedTotal = data.total ?? loaded.length;
 
+			// Fixing the last row of the Broken tab's last page leaves that page empty.
+			if ( loaded.length === 0 && targetPage > 1 && returnedTotal > 0 ) {
+				await load(
+					targetSource,
+					Math.ceil( returnedTotal / ( data.per_page ?? 20 ) )
+				);
+				return;
+			}
+
 			setRows( loaded );
 			setTotal( returnedTotal );
 			setCounts( {
 				all: data.counts?.all ?? returnedTotal,
 				standalone: data.counts?.standalone ?? 0,
 				post: data.counts?.post ?? 0,
+				broken: data.counts?.broken,
 			} );
+			setCheckAll( data.check_all ?? null );
 			setHasLoaded( true );
 			setPage( data.page ?? targetPage );
 			setTotalPages(
@@ -177,8 +231,8 @@ export default function RedirectsManager( { pushNotice } ) {
 	}, [] );
 
 	useEffect( () => {
-		load( 'all', 1 );
-	}, [ load ] );
+		load( currentView.current.source, currentView.current.page );
+	}, [ load, settingsVersion ] );
 
 	function handleTabSelect( tabName ) {
 		if ( tabName === activeSource ) {
@@ -280,6 +334,18 @@ export default function RedirectsManager( { pushNotice } ) {
 		await load( activeSource, page );
 	}
 
+	async function handleCheckAll() {
+		setIsStartingCheckAll( true );
+
+		try {
+			setCheckAll( await startCheckAll() );
+		} catch ( error ) {
+			pushNotice( 'error', error.message );
+		} finally {
+			setIsStartingCheckAll( false );
+		}
+	}
+
 	async function handleDelete( row ) {
 		const key = rowKey( row );
 		setDeletingKey( key );
@@ -356,6 +422,18 @@ export default function RedirectsManager( { pushNotice } ) {
 		},
 	];
 
+	// The server counts broken redirects only while destination checks are on.
+	if ( counts.broken !== undefined ) {
+		tabs.push( {
+			name: 'broken',
+			title: sprintf(
+				/* translators: %d: number of redirects with a broken destination. */
+				__( 'Broken (%d)', 'pv-redirects' ),
+				counts.broken
+			),
+		} );
+	}
+
 	const pageLabel = sprintf(
 		/* translators: 1: current page, 2: total pages, 3: total redirects. */
 		__( 'Page %1$d of %2$d (%3$d redirects)', 'pv-redirects' ),
@@ -383,6 +461,10 @@ export default function RedirectsManager( { pushNotice } ) {
 				'No standalone redirects yet. Add one above.',
 				'pv-redirects'
 			);
+		}
+
+		if ( tabName === 'broken' ) {
+			return __( 'No broken destinations found.', 'pv-redirects' );
 		}
 
 		return __( 'No redirects yet. Add one above.', 'pv-redirects' );
@@ -415,6 +497,36 @@ export default function RedirectsManager( { pushNotice } ) {
 									'Legacy redirects attached to pages or posts. Edit or remove them here — new redirects should be created with Add Redirect above.',
 									'pv-redirects'
 								) }
+							</p>
+						) }
+						{ tab.name === 'broken' && checkAll !== null && (
+							<p>
+								<Button
+									variant="secondary"
+									isBusy={ isStartingCheckAll }
+									disabled={
+										isStartingCheckAll ||
+										checkAll.is_running
+									}
+									onClick={ handleCheckAll }
+								>
+									{ __( 'Check all', 'pv-redirects' ) }
+								</Button>{ ' ' }
+								<span className="description">
+									{ checkAll.is_running
+										? sprintf(
+												/* translators: %d: number of destinations. */
+												__(
+													'Checking in the background. Destinations left: %d. Reload this page to see progress.',
+													'pv-redirects'
+												),
+												checkAll.remaining
+											)
+										: __(
+												'Checks every destination again in the background, a few every 15 minutes so that other websites do not block this one.',
+												'pv-redirects'
+											) }
+								</span>
 							</p>
 						) }
 						{ loadError !== '' && (
@@ -500,6 +612,13 @@ export default function RedirectsManager( { pushNotice } ) {
 															<Destination
 																to={ row.to }
 															/>
+															{ row.validation && (
+																<ValidationResult
+																	validation={
+																		row.validation
+																	}
+																/>
+															) }
 														</td>
 														<td>
 															{ statusLabel(

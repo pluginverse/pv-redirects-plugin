@@ -26,6 +26,7 @@ abstract class TestCase extends \WP_UnitTestCase {
 		delete_option( 'pv_redirects' );
 		delete_option( 'pv_redirects_map' );
 		delete_option( 'pv_redirects_settings' );
+		delete_option( 'pv_redirects_validation' );
 	}
 
 	/**

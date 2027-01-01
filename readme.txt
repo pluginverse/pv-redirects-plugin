@@ -17,6 +17,7 @@ Keep your URLs working with a redirect manager for WordPress. PV Redirects compi
 * Match wildcard paths and carry matched text into destinations.
 * Choose 301, 302, 307, or 308 status codes.
 * Control case sensitivity, query-string preservation, and the default status.
+* Optionally check once a day whether destinations still work, and see which are broken.
 * Preview and migrate supported Quick Page/Post Redirect (QPPR) data with WP-CLI.
 
 [Source code](https://github.com/pluginverse/pv-redirects-plugin) is public. Production admin bundles are included; reproduce them from the source lockfile with `npm ci` followed by `npm run build`.
@@ -40,6 +41,10 @@ An asterisk matches characters within a path segment. A trailing `/*` matches th
 = Can I redirect an individual post? =
 
 Yes. Use the Redirect panel in the editor for a public post type. By default, managing this panel requires the `manage_options` capability.
+
+= Does the plugin contact other websites? =
+
+Not by default. If you turn on "Check destinations", your server requests the addresses on other websites that your redirects point to, at most 3 requests a day, to see whether they still answer. "Check all" does this sooner, at most 5 requests every 15 minutes. As with any WordPress request, the other website sees your server's address and your site's URL. Destinations on your own site are looked up in the database, and a page that looks missing is confirmed with a request to your own site. Redirects are never changed by these checks.
 
 == Screenshots ==
 

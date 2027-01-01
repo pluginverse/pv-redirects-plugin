@@ -9,6 +9,7 @@ import SettingsPanel from './components/settings-panel';
 
 export default function App() {
 	const [ notices, setNotices ] = useState( [] );
+	const [ settingsVersion, setSettingsVersion ] = useState( 0 );
 	const noticeId = useRef( 0 );
 
 	/**
@@ -21,6 +22,12 @@ export default function App() {
 			{ id: noticeId.current, status, message },
 		] );
 	}, [] );
+
+	// What the table shows depends on the settings, so it reloads after a save.
+	const handleSettingsSaved = useCallback(
+		() => setSettingsVersion( ( current ) => current + 1 ),
+		[]
+	);
 
 	const removeNotice = useCallback( ( id ) => {
 		setNotices( ( current ) =>
@@ -39,8 +46,14 @@ export default function App() {
 					{ notice.message }
 				</Notice>
 			) ) }
-			<RedirectsManager pushNotice={ pushNotice } />
-			<SettingsPanel pushNotice={ pushNotice } />
+			<RedirectsManager
+				pushNotice={ pushNotice }
+				settingsVersion={ settingsVersion }
+			/>
+			<SettingsPanel
+				pushNotice={ pushNotice }
+				onSaved={ handleSettingsSaved }
+			/>
 		</>
 	);
 }

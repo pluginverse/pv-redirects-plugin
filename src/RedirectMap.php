@@ -56,6 +56,9 @@ final class RedirectMap {
 
 		$previous  = self::getShape();
 		$settings  = Settings::all();
+		// Not a matching setting: keep it out of the front-end map and the changed event.
+		$validate_destinations = $settings['validate_destinations'];
+		unset( $settings['validate_destinations'] );
 		$case_sensitive = $settings['case_sensitive'];
 		$exact     = [];
 		$wildcards = [];
@@ -136,6 +139,8 @@ final class RedirectMap {
 		];
 
 		self::store( $map );
+
+		DestinationValidator::syncSchedule( $validate_destinations );
 
 		do_action( 'pv/redirects/map_rebuilt', $map );
 

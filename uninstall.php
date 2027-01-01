@@ -8,7 +8,11 @@
  *
  * Removes everything the plugin wrote:
  *
- * - Options: pv_redirects, pv_redirects_map, pv_redirects_settings.
+ * - Options: pv_redirects, pv_redirects_map, pv_redirects_settings,
+ *   pv_redirects_validation, pv_redirects_validation_lock,
+ *   pv_redirects_check_all_started.
+ * - Cron events: pv_redirects_validate_destinations,
+ *   pv_redirects_check_all_destinations.
  * - Post meta: _pv_redirect_to, _pv_redirect_status, _pv_redirect_active
  *   across all posts, via one $wpdb query on the postmeta table.
  *
@@ -30,10 +34,16 @@ if ( ! defined( 'WP_UNINSTALL_PLUGIN' ) ) {
 function pv_redirects_delete_site_data(): void {
     global $wpdb;
 
-    // Options: quick redirects, the computed map, and settings.
+    // Options: quick redirects, the computed map, settings, and destination check results.
     delete_option( 'pv_redirects' );
     delete_option( 'pv_redirects_map' );
     delete_option( 'pv_redirects_settings' );
+    delete_option( 'pv_redirects_validation' );
+    delete_option( 'pv_redirects_validation_lock' );
+    delete_option( 'pv_redirects_check_all_started' );
+
+    wp_clear_scheduled_hook( 'pv_redirects_validate_destinations' );
+    wp_clear_scheduled_hook( 'pv_redirects_check_all_destinations' );
 
     // Per-post redirect meta, across all posts and post types, in one query.
     $meta_keys    = array( '_pv_redirect_to', '_pv_redirect_status', '_pv_redirect_active' );

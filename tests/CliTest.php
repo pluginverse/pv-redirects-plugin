@@ -12,10 +12,18 @@ namespace {
 	}
 }
 
+namespace WP_CLI\Utils {
+	if ( ! function_exists( 'WP_CLI\\Utils\\format_items' ) ) {
+		function format_items( string $format, array $items, array $fields ): void { \WP_CLI::$messages[] = $items; }
+	}
+}
+
 namespace PV\Redirects\Tests {
 	use PV\Redirects\Cli;
+	use PV\Redirects\DestinationValidator;
 	use PV\Redirects\OptionStore;
 	use PV\Redirects\PostMetaStore;
+	use PV\Redirects\Settings;
 
 	final class CliTest extends TestCase {
 		private int $post_id;
@@ -50,6 +58,34 @@ namespace PV\Redirects\Tests {
 			} finally {
 				self::assertNull( OptionStore::get( '/blank/' ) );
 			}
+		}
+
+		public function testValidationListsAndFiltersResults(): void {
+			OptionStore::set( '/good/', '/', 301 );
+			OptionStore::set( '/bad/', 'http://section/page/', 301 );
+			Settings::update( [ 'validate_destinations' => true ] );
+			DestinationValidator::run();
+			\WP_CLI::$messages = [];
+			( new Cli() )->validation( [], [ 'status' => 'broken', 'format' => 'json' ] );
+			self::assertSame( [ '/bad/' ], array_column( \WP_CLI::$messages[0], 'request' ) );
+			self::assertSame( 'broken', \WP_CLI::$messages[0][0]['result'] );
+		}
+
+		public function testCheckAllStartsOnce(): void {
+			OptionStore::set( '/good/', '/', 301 );
+			Settings::update( [ 'validate_destinations' => true ] );
+			\WP_CLI::$messages = [];
+			( new Cli() )->checkAll();
+			( new Cli() )->checkAll();
+			self::assertTrue( DestinationValidator::isCheckAllRunning() );
+			self::assertStringContainsString( 'Checking 1 destinations', \WP_CLI::$messages[0] );
+			self::assertStringContainsString( 'Already checking; 1 destinations left', \WP_CLI::$messages[1] );
+		}
+
+		public function testValidationFailsClearlyWhenOff(): void {
+			$this->expectException( \RuntimeException::class );
+			$this->expectExceptionMessage( 'Destination checks are off' );
+			( new Cli() )->validation();
 		}
 
 		public function testDryRunAndDeleteSourceWriteNothing(): void {

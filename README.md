@@ -11,9 +11,10 @@ PV Redirects (Pluginverse Redirects) is a WordPress redirect manager built for s
 - **Status codes 301 / 302 / 307 / 308** per redirect, plus the `?action=no-redirect` bypass (QPPR parity).
 - **Settings**: enabled (kill switch), case-sensitive matching, query-string preservation, default status.
 - **Permalink rewriting** (opt-in, off by default): public pages link straight to the destination instead of through the redirect. Turn it on with the [`pv/redirects/rewrite_permalinks`](#pvredirectsrewrite_permalinks) filter.
+- **Destination checks** (opt-in, off by default): a daily job reports redirects that lead nowhere. See [Destination checks](#destination-checks).
 - **WP-components admin**: redirects table + settings under the **PV Redirects** menu, and an editor sidebar panel for per-post redirects. No jQuery anywhere.
 - **REST API** (`pv-redirects/v1`) backing the admin app; every write rebuilds the map.
-- **WP-CLI**: `list`, `create`, `delete`, `match`, `test`, `rebuild`, `migrate` — agent-friendly with `--format=json|csv|table` and dry runs.
+- **WP-CLI**: `list`, `validation`, `check-all`, `create`, `delete`, `match`, `test`, `rebuild`, `migrate` — agent-friendly with `--format=json|csv|table` and dry runs.
 - **QPPR migration**: one idempotent command, with `--dry-run` and `--delete-source`.
 
 Requires PHP 8.2+ and WordPress 6.4+.
@@ -62,8 +63,28 @@ Settings live in the **PV Redirects** admin screen and the REST API (`GET/POST /
 | `case_sensitive` | `false` | Case-folds incoming requests and rule keys when off |
 | `preserve_qs` | `true` | Carries the incoming query string onto the destination |
 | `default_status` | `301` | Status used when a rule does not specify one |
+| `validate_destinations` | `false` | Runs the daily [destination checks](#destination-checks) |
 
 Quick redirects are managed via the admin table, `wp pv-redirects`, or the REST API. Existing per-post redirects can also be viewed, edited, or removed from the **PV Redirects** admin screen (creating new redirects there remains standalone-only), or managed from the editor sidebar panel (**Redirect** in any public post type).
+
+#### Destination checks
+
+Turn on **Check destinations** in the settings, or from the command line:
+
+```sh
+wp eval '\PV\Redirects\Settings::update( [ "validate_destinations" => true ] );'
+```
+
+A daily cron event then looks for destinations that no longer work. Results appear under each destination in the admin table, in its **Broken** tab, and in [`wp pv-redirects validation`](#wp-pv-redirects-validation). Redirects are never changed.
+
+- **On this site:** looked up in the database, at most 200 a day. A page that looks missing is confirmed with one request to your own site.
+- **On other sites:** any 2xx or 3xx answer passes.
+- **Few requests:** at most 3 HTTP requests a day, so a long list takes weeks to get through once.
+- **Check all:** the button in the **Broken** tab, or [`wp pv-redirects check-all`](#wp-pv-redirects-check-all), checks everything again in the background, at most 5 requests every 15 minutes.
+- **Less and less often:** each time a destination passes, the wait doubles, up to 30 days when a database lookup was enough and 90 days when it took a request. Edit a destination and it is checked on the next run.
+- **Broken or not confirmed:** a timeout, a refusal, or a server error is not proof that a page is gone. Such destinations, files, archives, and wildcards show as not confirmed.
+
+If you set the flag with the `pv/redirects/settings` filter instead, run `wp pv-redirects rebuild` once to add or remove the cron event.
 
 ## CLI Reference
 
@@ -103,6 +124,22 @@ List quick redirects.
 
    ```sh
    wp pv-redirects list --format=json
+   ```
+
+#### wp pv-redirects validation
+
+Show what the opt-in [destination checks](#destination-checks) found. `--status` accepts `ok`, `broken`, `unknown`, or `pending`.
+
+   ```sh
+   wp pv-redirects validation --status=broken --format=json
+   ```
+
+#### wp pv-redirects check-all
+
+Check every destination again without waiting for the daily checks. Runs in the background through WP-Cron, at most 5 HTTP requests every 15 minutes, until everything is checked. Running it again meanwhile only reports how many are left.
+
+   ```sh
+   wp pv-redirects check-all
    ```
 
 #### wp pv-redirects create

@@ -28,8 +28,8 @@ use function substr;
 use function trim;
 
 /**
- * WP-CLI: `wp pv-redirects <command>` — rebuild, migrate, list, create, delete, match and
- * test. Agent-native: no interactivity or prompts, deterministic output; list output
+ * WP-CLI: `wp pv-redirects <command>` — rebuild, migrate, list, validation, check-all, create,
+ * delete, match and test. Agent-native: no interactivity or prompts, deterministic output; list output
  * honors --format=table|json|csv and migrate supports --dry-run. The match/test
  * diagnostics run the exact same cascade as the front-end read path via
  * RedirectHandler::matchForPath().
@@ -205,45 +205,8 @@ final class Cli {
 			);
 		}
 
-		$format = array_key_exists( 'format', $assoc_args ) && is_string( $assoc_args['format'] )
-			? strtolower( trim( $assoc_args['format'] ) )
-			: 'table';
-
-		if ( ! in_array( $format, [ 'table', 'json', 'csv' ], true ) ) {
-			throw new InvalidArgumentException(
-				__( 'Invalid --format; expected one of: table, json, csv.', 'pv-redirects' ) // phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- Exception text is handled at its output boundary.
-			);
-		}
-
-		$map = RedirectMap::getShape();
-
-		if ( $map['v'] === 0 ) {
-			$map = RedirectMap::rebuild();
-		}
-
-		$items = [];
-
-		foreach ( $map['exact'] as $request => $rule ) {
-			$items[] = [
-				'request'     => $request,
-				'destination' => $rule['to'],
-				'status'      => $rule['status'],
-				'type'        => 'exact',
-				'source'      => ( $rule['id'] ?? null ) !== null ? 'post' : 'option',
-				'post_id'     => $rule['id'] ?? null,
-			];
-		}
-
-		foreach ( $map['wildcards'] as $rule ) {
-			$items[] = [
-				'request'     => Matcher::wildcardPattern( $rule['regex'] ),
-				'destination' => $rule['to'],
-				'status'      => $rule['status'],
-				'type'        => 'wildcard',
-				'source'      => 'option',
-				'post_id'     => null,
-			];
-		}
+		$format = self::formatArg( $assoc_args );
+		$items  = self::ruleItems();
 
 		if ( $source !== '' ) {
 			$items = array_values(
@@ -255,6 +218,127 @@ final class Cli {
 		}
 
 		Utils\format_items( $format, $items, [ 'request', 'destination', 'status', 'type', 'source', 'post_id' ] );
+	}
+
+	/**
+	 * Show what the opt-in destination checks found. Only reports: no check runs and no
+	 * redirect changes. Use `wp pv-redirects check-all` to check everything again.
+	 *
+	 * ## OPTIONS
+	 *
+	 * [--status=<status>]
+	 * : Only redirects with one result.
+	 * ---
+	 * options:
+	 *   - ok
+	 *   - broken
+	 *   - unknown
+	 *   - pending
+	 * ---
+	 *
+	 * [--format=<format>]
+	 * : Render output in a particular format.
+	 * ---
+	 * default: table
+	 * options:
+	 *   - table
+	 *   - json
+	 *   - csv
+	 * ---
+	 *
+	 * ## EXAMPLES
+	 *
+	 *     wp pv-redirects validation --status=broken --format=json
+	 *
+	 * @param  array<int, mixed>     $args
+	 * @param  array<string, mixed>  $assoc_args
+	 */
+	public function validation( array $args = [], array $assoc_args = [] ): void {
+		if ( ! class_exists( 'WP_CLI' ) || ! function_exists( 'WP_CLI\\Utils\\format_items' ) ) {
+			return;
+		}
+
+		$status = array_key_exists( 'status', $assoc_args ) && is_string( $assoc_args['status'] )
+			? strtolower( trim( $assoc_args['status'] ) )
+			: '';
+
+		if ( $status !== '' && ! in_array( $status, [ 'ok', 'broken', 'unknown', 'pending' ], true ) ) {
+			throw new InvalidArgumentException(
+				__( 'Invalid --status; expected one of: ok, broken, unknown, pending.', 'pv-redirects' ) // phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- Exception text is handled at its output boundary.
+			);
+		}
+
+		$format = self::formatArg( $assoc_args );
+
+		self::requireDestinationChecks();
+
+		$entries = DestinationValidator::load();
+		$items   = [];
+
+		foreach ( self::ruleItems() as $item ) {
+			$result = DestinationValidator::resultFor( $item['destination'], $entries );
+
+			if ( $status !== '' && $result['status'] !== $status ) {
+				continue;
+			}
+
+			$items[] = [
+				'request'       => $item['request'],
+				'destination'   => $item['destination'],
+				'result'        => $result['status'],
+				'message'       => $result['message'],
+				'checked_at'    => $result['checked_at'],
+				'next_check_at' => $result['next_check_at'],
+				'post_id'       => $item['post_id'],
+			];
+		}
+
+		Utils\format_items( $format, $items, [ 'request', 'destination', 'result', 'message', 'checked_at', 'next_check_at', 'post_id' ] );
+	}
+
+	/**
+	 * Check every destination again, without waiting for the daily checks. Runs in the
+	 * background through WP-Cron: at most 5 HTTP requests at a time, 15 minutes apart, so
+	 * other websites do not see a burst. See the results with `wp pv-redirects validation`.
+	 *
+	 * ## EXAMPLES
+	 *
+	 *     wp pv-redirects check-all
+	 *
+	 * @subcommand check-all
+	 */
+	public function checkAll(): void {
+		if ( ! class_exists( 'WP_CLI' ) ) {
+			return;
+		}
+
+		self::requireDestinationChecks();
+
+		$was_running = DestinationValidator::isCheckAllRunning();
+
+		// While running, this only puts back a lost cron event.
+		DestinationValidator::startCheckAll();
+
+		if ( $was_running ) {
+			WP_CLI::success(
+				sprintf(
+					/* translators: %d: number of destinations. */
+					__( 'Already checking; %d destinations left.', 'pv-redirects' ),
+					DestinationValidator::countDue()
+				)
+			);
+
+			return;
+		}
+
+		WP_CLI::success(
+			sprintf(
+				/* translators: 1: number of destinations, 2: HTTP requests per batch. */
+				__( 'Checking %1$d destinations in the background, at most %2$d requests every 15 minutes.', 'pv-redirects' ),
+				DestinationValidator::countDue(),
+				DestinationValidator::MAX_REQUESTS_PER_BATCH
+			)
+		);
 	}
 
 	/**
@@ -531,6 +615,73 @@ final class Cli {
 				$match['rule']['status']
 			)
 		);
+	}
+
+	/** Stop with an error while the opt-in destination checks are off. */
+	private static function requireDestinationChecks(): void {
+		if ( class_exists( 'WP_CLI' ) && ! DestinationValidator::isEnabled() ) {
+			WP_CLI::error( __( 'Destination checks are off. Turn on "Check destinations" in the PV Redirects settings first.', 'pv-redirects' ) );
+		}
+	}
+
+	/**
+	 * Every effective rule in the computed map, in first-match-wins order.
+	 *
+	 * @return list<array{request: string, destination: string, status: int, type: string, source: string, post_id: int|null}>
+	 */
+	private static function ruleItems(): array {
+		$map = RedirectMap::getShape();
+
+		if ( $map['v'] === 0 ) {
+			$map = RedirectMap::rebuild();
+		}
+
+		$items = [];
+
+		foreach ( $map['exact'] as $request => $rule ) {
+			$items[] = [
+				'request'     => $request,
+				'destination' => $rule['to'],
+				'status'      => $rule['status'],
+				'type'        => 'exact',
+				'source'      => ( $rule['id'] ?? null ) !== null ? 'post' : 'option',
+				'post_id'     => $rule['id'] ?? null,
+			];
+		}
+
+		foreach ( $map['wildcards'] as $rule ) {
+			$items[] = [
+				'request'     => Matcher::wildcardPattern( $rule['regex'] ),
+				'destination' => $rule['to'],
+				'status'      => $rule['status'],
+				'type'        => 'wildcard',
+				'source'      => 'option',
+				'post_id'     => null,
+			];
+		}
+
+		return $items;
+	}
+
+	/**
+	 * The --format option of the listing commands.
+	 *
+	 * @param  array<string, mixed>  $assoc_args
+	 *
+	 * @throws InvalidArgumentException When the format is not supported.
+	 */
+	private static function formatArg( array $assoc_args ): string {
+		$format = array_key_exists( 'format', $assoc_args ) && is_string( $assoc_args['format'] )
+			? strtolower( trim( $assoc_args['format'] ) )
+			: 'table';
+
+		if ( ! in_array( $format, [ 'table', 'json', 'csv' ], true ) ) {
+			throw new InvalidArgumentException(
+				__( 'Invalid --format; expected one of: table, json, csv.', 'pv-redirects' ) // phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- Exception text is handled at its output boundary.
+			);
+		}
+
+		return $format;
 	}
 
 	/**

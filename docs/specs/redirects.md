@@ -37,9 +37,12 @@ redirect manager — CLI-first, no jQuery, wildcard-capable.
   resets remain supported. Upgrades and rebuilds never rewrite canonical destinations,
   including explicit single-label HTTP hosts, whose intent cannot be inferred.
 - Settings live in `pv_redirects_settings`: `enabled`, `case_sensitive`, `preserve_qs`,
-  `default_status`; filterable via `pv/redirects/settings`.
+  `default_status`, `validate_destinations`; filterable via `pv/redirects/settings`.
+- Destination check results live in `pv_redirects_validation` (autoload no), written only by the
+  checks' cron run and removed on uninstall.
 - The computed map `pv_redirects_map` (autoload yes) is the ONLY read-path artifact: exact rules,
-  compiled wildcard rules, a post-ID index, and a settings snapshot. Rebuilt on every write path
+  compiled wildcard rules, a post-ID index, and a snapshot of the settings that affect matching
+  (not `validate_destinations`). Rebuilt on every write path
   (store mutations immediately; meta-key changes debounced to one rebuild at `shutdown`).
   Deletable and rebuildable at any time (`wp pv-redirects rebuild`).
 
@@ -96,6 +99,48 @@ redirect manager — CLI-first, no jQuery, wildcard-capable.
   walkers use `esc_url()` on `href`; redirect headers use `wp_sanitize_redirect()` through
   `wp_redirect()`. Header sanitization does not replace the shared write-time scheme check.
 
+### Destination checks (opt-in)
+
+- Off unless the `validate_destinations` setting is on. While off there is no cron event and no
+  check, the check-all route returns 409, and REST output carries nothing about checks. The setting is not part of the map, so
+  switching it does not fire `pv/redirects/changed`.
+- While on, one daily event, `pv_redirects_validate_destinations`, exists. Every map rebuild, and so
+  every settings write and activation, makes the event match the setting. Turning the setting off,
+  deactivating, and uninstalling remove it. Turning it off keeps the results.
+- Checks only report. They never change, disable, or delete a redirect (ADR-0016).
+- Each distinct destination of an active rule is checked once, however many rules share it. A changed
+  destination is due on the next run. Results for destinations no rule uses are dropped. A run with
+  nothing due and nothing to drop writes nothing.
+- Limits per daily run: 3 HTTP requests, counting GET fallbacks and requests to this site, and 200
+  local lookups. Longest overdue goes first. Destinations judged from their text alone are not limited.
+- The wait doubles with every check in a row that gives the same reason. Settled without a
+  request: 1 to 30 days when it passes or cannot be checked, 1 to 7 days when broken. Settled by a
+  request: 7 to 90 days when it passes or cannot be checked, 1 to 30 days when broken or unclear.
+  Checks less than 12 hours apart count once. A destination is due up to 12 hours
+  early, because WP-Cron runs late by a varying amount.
+- "Check all" (Broken tab, `wp pv-redirects check-all`, `POST /validation/check-all`) records the
+  start time and schedules a one-time event, `pv_redirects_check_all_destinations`. Each batch
+  makes at most 5 HTTP requests and 200 local lookups, and schedules another 15 minutes later until
+  every destination was checked once since the start. Starting it again meanwhile changes nothing. The
+  daily run only makes sure that a batch is scheduled meanwhile. Turning the setting off, deactivating, and uninstalling stop it.
+- One run works at a time, guarded by the lock option `pv_redirects_validation_lock`, which expires
+  after 5 minutes.
+- `broken`: text that is not a valid web address; a host without a dot that is not the site's own host (the message suggests the path it
+  was probably meant to be); a loop through the site's own rules, followed as a
+  visitor would meet them, query string included; HTTP 404 or 410 confirmed by GET;
+  no answer in three checks in a row.
+- `ok`: a published post or page, the home page, another redirect rule, or any 2xx or 3xx answer.
+  Redirects are not followed.
+- `unknown`: wildcard text in the destination, files, archives, custom rewrite rules, any path while
+  plain permalinks are used, a missing page not yet confirmed by a request, addresses outside this site's path or on another network site, schemes other than HTTP(S), every other HTTP
+  status, one or two checks without an answer, and addresses WordPress refuses to contact.
+- Local addresses are looked up in the database. Only where WordPress would show a single post or page
+  and none is published does one GET to the site itself decide. Until a request is available the
+  destination stays due and keeps its earlier result, unless that was a published page.
+- External addresses use `wp_safe_remote_head()` with a 5 second timeout; a 4xx other than 429, or a
+  501, is confirmed with a GET limited to 1 KB. If the limit runs out part-way, the destination stays
+  due.
+
 ### Migration (QPPR → PV)
 
 - WP-CLI only: `wp pv-redirects migrate [--dry-run] [--delete-source] [--skip-quick] [--skip-posts]`.
@@ -121,18 +166,24 @@ redirect manager — CLI-first, no jQuery, wildcard-capable.
   modal editing and two-step destructive removal for both standalone rules and existing
   page/post-attached redirects (removing a post redirect clears only its `_pv_redirect_*` meta and
   never deletes the post), and settings panel — built on `@wordpress/components`, zero jQuery.
-  Empty-state copy avoids WP-CLI jargon.
+  Empty-state copy avoids WP-CLI jargon. While destination checks are on, each destination shows its
+  result below it, and a `Broken` tab lists the active redirects whose destination is broken, with a `Check all`
+  button.
 - Editor sidebar panel "Redirect" manages the per-post redirect via REST-registered meta; the
   panel only enqueues for users holding the filterable redirect capability (ADR-0006) and never
   loads outside the post-edit screen. Destination help in the sidebar and both manager modals
   describes paths with or without a leading slash and numeric post IDs.
-- CLI (`wp pv-redirects`): `rebuild`, `migrate`, `list --format=…`, `create`, `delete`, `match`,
-  `test`. Non-interactive, JSON/CSV output for automation.
+- CLI (`wp pv-redirects`): `rebuild`, `migrate`, `list --format=…`, `validation --status=… --format=…`
+  (check results), `check-all` (both an error while checks are off), `create`, `delete`, `match`, `test`. Non-interactive, JSON/CSV output for automation.
 - REST `pv-redirects/v1` (capability `manage_options`): standalone redirects CRUD (`/redirects`),
   unified paged listing with source filtering and counts (`/redirect-entries`), existing
   post-attached redirect read/update/delete (`/post-redirects`, `/post-redirects/{post_id}`;
   no creation route — `PUT` returns `404` when a post has no attached redirect, ADR-0011), and
-  settings (`/settings`). Success bodies are `{success, data}`; errors are standard `WP_Error`
+  settings (`/settings`). While destination checks are on, `/redirect-entries` adds `counts.broken`
+  and a `validation` object to each entry (`status`: `ok`, `broken`, `unknown`, or `pending`;
+  `message`; `checked_at`; `next_check_at`; null for inactive redirects) and `check_all`
+  (`is_running`, `remaining`), and `source=broken` lists only broken ones. `POST
+  /validation/check-all` starts a check of everything. Success bodies are `{success, data}`; errors are standard `WP_Error`
   bodies with `pv_redirects_*` codes.
 - Collection `PUT /redirects` and `DELETE /redirects` accept the exact request key in JSON data;
   the admin uses these routes so encoded slashes never enter URL paths. Existing item routes
@@ -163,6 +214,8 @@ redirect manager — CLI-first, no jQuery, wildcard-capable.
 - Change event: one event per real change, with its payload (`tests/RedirectChangeEventTest.php`)
 - Permalink rewriting: off by default, matches the redirect's URL, safe during rebuilds
   (`tests/PermalinkRewriterTest.php`)
+- Destination checks: off by default, request and lookup limits, back-off, verdicts, storage, and REST
+  results (`tests/DestinationValidatorTest.php`), WP-CLI results (`tests/CliTest.php`)
 - Read path performs no DB beyond the single map option (enforced by review + phpstan, per
   `docs/decisions/0002`)
 
@@ -172,6 +225,7 @@ redirect manager — CLI-first, no jQuery, wildcard-capable.
   meta-refresh redirects — dropped from QPPR by decision, warned during migration.
 - Rewriting links stored as text: content, custom menu URLs, block-theme navigation links.
 - Per-rule hit analytics.
+- Repairing broken destinations automatically, or checking them on save.
 - A custom storage table (revisit at tens of thousands of rules; see ADR-0002).
 
 ## Constraints
@@ -196,3 +250,4 @@ redirect manager — CLI-first, no jQuery, wildcard-capable.
 - [0013: Announce redirect changes as facts and leave cache clearing to listeners](../decisions/0013-announce-redirect-changes.md)
 - [0014: Validate destinations without rewriting their value](../decisions/0014-validate-destinations-without-rewriting.md) (superseded by 0015)
 - [0015: Trim surrounding whitespace before validating destinations](../decisions/0015-trim-destination-whitespace.md)
+- [0016: Check redirect destinations in an opt-in daily cron that only reports](../decisions/0016-opt-in-destination-validator.md)

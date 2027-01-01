@@ -10,7 +10,9 @@ use WP_REST_Response;
 use WP_REST_Server;
 
 use function __;
+use function array_filter;
 use function array_slice;
+use function array_values;
 use function count;
 use function current_user_can;
 use function get_edit_post_link;
@@ -151,7 +153,7 @@ final class RestController {
 						'source'   => [
 							'type'    => 'string',
 							'default' => 'all',
-							'enum'    => [ 'all', 'standalone', 'post' ],
+							'enum'    => [ 'all', 'standalone', 'post', 'broken' ],
 						],
 						'page'     => [
 							'type'    => 'integer',
@@ -230,6 +232,18 @@ final class RestController {
 					'callback'            => '\PV\Redirects\RestController::deletePostRedirect',
 					'permission_callback' => '\PV\Redirects\RestController::canManage',
 					'args'                => self::postIdArg(),
+				],
+			]
+		);
+
+		register_rest_route(
+			self::API_NAMESPACE,
+			'/validation/check-all',
+			[
+				[
+					'methods'             => WP_REST_Server::CREATABLE,
+					'callback'            => '\PV\Redirects\RestController::startCheckAll',
+					'permission_callback' => '\PV\Redirects\RestController::canManage',
 				],
 			]
 		);
@@ -340,12 +354,13 @@ final class RestController {
 
 	/**
 	 * GET /redirect-entries — unified paged list across standalone and post-attached
-	 * redirects, with source filter (`all` | `standalone` | `post`) and per-source counts.
+	 * redirects, with source filter (`all` | `standalone` | `post`) and per-source counts. While
+	 * destination checks are on, entries also carry `validation` and `broken` filters by it.
 	 */
 	public static function listRedirectEntries( WP_REST_Request $request ): WP_REST_Response {
 		$source = self::stringParam( $request, 'source' );
 
-		if ( ! in_array( $source, [ 'all', 'standalone', 'post' ], true ) ) {
+		if ( ! in_array( $source, [ 'all', 'standalone', 'post', 'broken' ], true ) ) {
 			$source = 'all';
 		}
 
@@ -353,11 +368,36 @@ final class RestController {
 		$per_page = self::positiveInt( $request->get_param( 'per_page' ), 50 );
 		$offset   = ( $page - 1 ) * $per_page;
 
-		$standalone_rows  = OptionStore::all();
-		$post_rows        = PostMetaStore::allRedirectPosts();
+		$standalone_rows = OptionStore::all();
+		$post_rows       = PostMetaStore::allRedirectPosts();
+		$counts          = [
+			'all'        => count( $standalone_rows ) + count( $post_rows ),
+			'standalone' => count( $standalone_rows ),
+			'post'       => count( $post_rows ),
+		];
+
+		// Null while destination checks are off: the response then carries nothing about them.
+		$validation = DestinationValidator::isEnabled() ? DestinationValidator::load() : null;
+
+		if ( $validation === null && $source === 'broken' ) {
+			$standalone_rows = [];
+			$post_rows       = [];
+		}
+
+		if ( $validation !== null ) {
+			$is_broken         = static fn ( array $row ): bool => ( $row['active'] ?? true ) && ( $validation[$row['to']]['status'] ?? '' ) === 'broken';
+			$broken_standalone = array_filter( $standalone_rows, $is_broken );
+			$broken_posts      = array_values( array_filter( $post_rows, $is_broken ) );
+			$counts['broken']  = count( $broken_standalone ) + count( $broken_posts );
+
+			if ( $source === 'broken' ) {
+				// From here on, listed like `all`.
+				$standalone_rows = $broken_standalone;
+				$post_rows       = $broken_posts;
+			}
+		}
+
 		$standalone_count = count( $standalone_rows );
-		$post_count       = count( $post_rows );
-		$all_count        = $standalone_count + $post_count;
 
 		$entries = [];
 
@@ -366,13 +406,13 @@ final class RestController {
 				$entries[] = self::serializeStandaloneRedirect( $request_key, $row );
 			}
 
-			$total = $standalone_count;
+			$total = $counts['standalone'];
 		} elseif ( $source === 'post' ) {
 			foreach ( array_slice( $post_rows, $offset, $per_page ) as $row ) {
 				$entries[] = self::serializePostRedirect( $row['post'], $row );
 			}
 
-			$total = $post_count;
+			$total = $counts['post'];
 		} else {
 			if ( $offset < $standalone_count ) {
 				foreach ( array_slice( $standalone_rows, $offset, $per_page, true ) as $request_key => $row ) {
@@ -392,26 +432,53 @@ final class RestController {
 				}
 			}
 
-			$total = $all_count;
+			$total = $standalone_count + count( $post_rows );
 		}
 
-		return new WP_REST_Response(
-			[
-				'success' => true,
-				'data'    => [
-					'entries'  => $entries,
-					'total'    => $total,
-					'counts'   => [
-						'all'        => $all_count,
-						'standalone' => $standalone_count,
-						'post'       => $post_count,
-					],
-					'page'     => $page,
-					'per_page' => $per_page,
-				],
-			],
-			200
-		);
+		if ( $validation !== null ) {
+			foreach ( $entries as $index => $entry ) {
+				// Inactive redirects are not checked: no visitor reaches them.
+				$entries[$index]['validation'] = $entry['active'] ? DestinationValidator::resultFor( $entry['to'], $validation ) : null;
+			}
+		}
+
+		$data = [
+			'entries'  => $entries,
+			'total'    => $total,
+			'counts'   => $counts,
+			'page'     => $page,
+			'per_page' => $per_page,
+		];
+
+		if ( $validation !== null ) {
+			$data['check_all'] = self::checkAllProgress();
+		}
+
+		return new WP_REST_Response( [ 'success' => true, 'data' => $data ], 200 );
+	}
+
+	/**
+	 * POST /validation/check-all — check every destination again, in spaced batches (202; 409
+	 * pv_redirects_checks_off while destination checks are off).
+	 */
+	public static function startCheckAll(): WP_REST_Response|WP_Error {
+		if ( ! DestinationValidator::isEnabled() ) {
+			return self::error( 'pv_redirects_checks_off', __( 'Turn on "Check destinations" in the settings first.', 'pv-redirects' ), 409 );
+		}
+
+		DestinationValidator::startCheckAll();
+
+		return new WP_REST_Response( [ 'success' => true, 'data' => self::checkAllProgress() ], 202 );
+	}
+
+	/**
+	 * @return array{is_running: bool, remaining: int}
+	 */
+	private static function checkAllProgress(): array {
+		return [
+			'is_running' => DestinationValidator::isCheckAllRunning(),
+			'remaining'  => DestinationValidator::countDue(),
+		];
 	}
 
 	/**
