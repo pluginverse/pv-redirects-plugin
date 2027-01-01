@@ -314,7 +314,12 @@ final class Cli {
 
 		self::requireDestinationChecks();
 
-		if ( DestinationValidator::isCheckAllRunning() ) {
+		$was_running = DestinationValidator::isCheckAllRunning();
+
+		// While running, this only puts back a lost cron event.
+		DestinationValidator::startCheckAll();
+
+		if ( $was_running ) {
 			WP_CLI::success(
 				sprintf(
 					/* translators: %d: number of destinations. */
@@ -325,8 +330,6 @@ final class Cli {
 
 			return;
 		}
-
-		DestinationValidator::startCheckAll();
 
 		WP_CLI::success(
 			sprintf(

@@ -274,6 +274,23 @@ final class DestinationValidatorTest extends TestCase {
 		static::assertSame( 'loop', DestinationValidator::load()[$post_id]['reason'] );
 	}
 
+	public function testLoopBetweenPostsByIdIsFound(): void {
+		[ $first, $second ] = self::factory()->post->create_many( 2 );
+		PostMetaStore::set( $first, (string) $second, 302, true );
+		PostMetaStore::set( $second, (string) $first, 302, true );
+		$this->turnOn();
+		DestinationValidator::run();
+		static::assertSame( [ 'loop', 'loop' ], array_column( DestinationValidator::load(), 'reason' ) );
+	}
+
+	public function testPostRedirectingToItselfWithoutRedirectsIsNotALoop(): void {
+		$post_id = self::factory()->post->create();
+		PostMetaStore::set( $post_id, "/?p=$post_id&action=no-redirect", 302, true );
+		$this->turnOn();
+		DestinationValidator::run();
+		static::assertSame( [ 'found' ], array_column( DestinationValidator::load(), 'reason' ) );
+	}
+
 	public function testRenamedPostRedirectingToItsNewAddressIsALoop(): void {
 		$post_id = self::factory()->post->create( [ 'post_name' => 'before' ] );
 		PostMetaStore::set( $post_id, '/after/', 301, true );
@@ -469,7 +486,7 @@ final class DestinationValidatorTest extends TestCase {
 				$nested = true;
 				static::assertTrue( DestinationValidator::isCheckAllRunning(), 'Still running although its event is off the schedule' );
 				DestinationValidator::startCheckAll();
-				static::assertFalse( wp_next_scheduled( self::CHECK_ALL_HOOK ), 'No second chain' );
+				static::assertGreaterThan( time() + 10 * MINUTE_IN_SECONDS, wp_next_scheduled( self::CHECK_ALL_HOOK ), 'No batch right behind this one' );
 				DestinationValidator::run();
 			}
 
@@ -478,6 +495,7 @@ final class DestinationValidatorTest extends TestCase {
 		$this->runCheckAllEvent();
 		static::assertCount( 5, $this->requests );
 		static::assertSame( 3, DestinationValidator::countDue() );
+		static::assertCount( 1, array_filter( _get_cron_array(), static fn ( array $events ): bool => isset( $events[self::CHECK_ALL_HOOK] ) ), 'No second chain' );
 
 		// A crash can lose the next event; the daily run puts it back.
 		wp_clear_scheduled_hook( self::CHECK_ALL_HOOK );
@@ -486,6 +504,30 @@ final class DestinationValidatorTest extends TestCase {
 		static::assertNotFalse( wp_next_scheduled( self::CHECK_ALL_HOOK ) );
 		$this->runCheckAllEvent();
 		static::assertCount( 8, $this->requests );
+		static::assertFalse( DestinationValidator::isCheckAllRunning() );
+	}
+
+	public function testCheckAllStartedDuringADailyRunFollowsIt(): void {
+		add_filter( 'pre_http_request', static function ( mixed $answer ): mixed {
+			DestinationValidator::startCheckAll();
+
+			return $answer;
+		}, 11 );
+		$this->check( 'https://example.com/page' );
+		static::assertEqualsWithDelta( time() + 15 * MINUTE_IN_SECONDS, wp_next_scheduled( self::CHECK_ALL_HOOK ), 2 );
+	}
+
+	public function testTurningOffDuringABatchLeavesNothingBehind(): void {
+		$this->check( 'https://example.com/page' );
+		$this->ageEntries( 1 );
+		DestinationValidator::startCheckAll();
+		add_filter( 'pre_http_request', static function ( mixed $answer ): mixed {
+			DestinationValidator::deactivate();
+
+			return $answer;
+		}, 11 );
+		$this->runCheckAllEvent();
+		static::assertFalse( wp_next_scheduled( self::CHECK_ALL_HOOK ) );
 		static::assertFalse( DestinationValidator::isCheckAllRunning() );
 	}
 

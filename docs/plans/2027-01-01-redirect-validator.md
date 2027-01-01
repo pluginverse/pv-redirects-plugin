@@ -170,6 +170,12 @@ CodeRabbit, 2027-01-01, confirmed three defects, all fixed: two runs could both 
 Of its five unconfirmed questions, one was real and fixed (a renamed post redirecting to its new
 address); the code ruled out the rest (date format, chain optimization, map type, event arguments).
 
+A second round by both on the fixes found three more, fixed: "Check all" started during a daily run
+waited a day, state was left behind when checks went off during a batch, and loops by post ID were
+missed over several hops or reported despite `?action=no-redirect`. Declined: rechecking a destination
+that was checked in the same second as the click, and a separate record for a change to ADR-0016,
+which is not merged yet.
+
 ## Deferred
 
 - None.

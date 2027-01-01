@@ -19,6 +19,7 @@ use function restore_current_blog;
 use function switch_to_blog;
 use function time;
 use function update_option;
+use function wp_cache_delete;
 use function wp_clear_scheduled_hook;
 use function wp_generate_uuid4;
 use function wp_next_scheduled;
@@ -90,6 +91,10 @@ final class DestinationValidator {
 		$is_scheduled = wp_next_scheduled( self::CRON_HOOK ) !== false;
 
 		if ( $is_enabled && ! $is_scheduled ) {
+			if ( wp_next_scheduled( self::CHECK_ALL_HOOK ) === false ) {
+				delete_option( self::CHECK_ALL_OPTION ); // A start left from before checks were off.
+			}
+
 			wp_schedule_event( time(), 'daily', self::CRON_HOOK );
 		} elseif ( ! $is_enabled && ( $is_scheduled || wp_next_scheduled( self::CHECK_ALL_HOOK ) !== false ) ) {
 			wp_clear_scheduled_hook( self::CRON_HOOK );
@@ -105,7 +110,13 @@ final class DestinationValidator {
 
 	/** Deactivation hook. */
 	public static function deactivate( bool $is_network_wide = false ): void {
-		self::forEachSite( $is_network_wide, static fn () => self::syncSchedule( false ) );
+		self::forEachSite(
+			$is_network_wide,
+			static function (): void {
+				self::syncSchedule( false );
+				delete_option( self::CHECK_ALL_OPTION );
+			}
+		);
 	}
 
 	/** Daily cron callback. */
@@ -128,14 +139,31 @@ final class DestinationValidator {
 
 	/** "Check all" cron callback: one batch, then another later while anything is left. */
 	public static function runCheckAllBatch(): void {
-		$started_at = self::checkAllStartedAt();
+		if ( ! self::isEnabled() ) {
+			self::syncSchedule( false );
+			delete_option( self::CHECK_ALL_OPTION );
 
-		if ( $started_at === null || ! self::isEnabled() ) {
 			return;
 		}
 
-		if ( self::checkDue( self::MAX_REQUESTS_PER_BATCH, $started_at ) === 0 ) {
+		$started_at = self::checkAllStartedAt();
+
+		if ( $started_at === null ) {
+			return;
+		}
+
+		$remaining = self::checkDue( self::MAX_REQUESTS_PER_BATCH, $started_at );
+
+		// Checks may have been turned off meanwhile; that removes the start time.
+		wp_cache_delete( self::CHECK_ALL_OPTION, 'options' );
+
+		if ( self::checkAllStartedAt() === null ) {
+			return;
+		}
+
+		if ( $remaining === 0 ) {
 			delete_option( self::CHECK_ALL_OPTION );
+			wp_clear_scheduled_hook( self::CHECK_ALL_HOOK );
 		} elseif ( wp_next_scheduled( self::CHECK_ALL_HOOK ) === false ) {
 			wp_schedule_single_event( time() + self::SECONDS_BETWEEN_BATCHES, self::CHECK_ALL_HOOK );
 		}
@@ -172,10 +200,13 @@ final class DestinationValidator {
 		return is_numeric( $started_at ) ? (int) $started_at : null;
 	}
 
-	/** Schedule the next batch now, unless one is waiting or working. Also repairs a lost event. */
+	/**
+	 * Make sure a batch is scheduled: now, or after the usual pause when a run is at work, so
+	 * that the two do not add up to a burst. Also repairs a lost event.
+	 */
 	private static function resumeCheckAll(): void {
-		if ( wp_next_scheduled( self::CHECK_ALL_HOOK ) === false && ! self::isLocked() ) {
-			wp_schedule_single_event( time(), self::CHECK_ALL_HOOK );
+		if ( wp_next_scheduled( self::CHECK_ALL_HOOK ) === false ) {
+			wp_schedule_single_event( time() + ( self::isLocked() ? self::SECONDS_BETWEEN_BATCHES : 0 ), self::CHECK_ALL_HOOK );
 		}
 	}
 
