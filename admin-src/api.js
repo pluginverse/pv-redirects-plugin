@@ -127,6 +127,15 @@ export function deletePostRedirect( postId ) {
 }
 
 /**
+ * Check every destination again, in spaced background batches.
+ *
+ * @return {Promise<Object>} Progress: `is_running` and `remaining`.
+ */
+export function startCheckAll() {
+	return request( '/validation/check-all', { method: 'POST' } );
+}
+
+/**
  * @return {Promise<Object>} The settings object.
  */
 export function getSettings() {

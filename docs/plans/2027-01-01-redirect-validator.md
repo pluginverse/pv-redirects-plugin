@@ -153,6 +153,10 @@ Development site, WordPress 7.2, 2027-01-01, `/%postname%/` permalinks for the l
 - On multisite, network deactivation and activation covered a second site, and a path owned by that
   site was unknown.
 
+- "Check all" with nine destinations: the first batch made 5 requests and scheduled the next 15
+  minutes later; the second made the last 3 and scheduled nothing. The button in the Broken tab
+  started it and then showed the number left.
+
 ## Deferred
 
 - None.

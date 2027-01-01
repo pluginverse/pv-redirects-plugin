@@ -20,11 +20,12 @@ use function wp_next_scheduled;
 
 /**
  * The opt-in destination validator: schedule, limits, back-off, verdicts, and where results
- * show. Every HTTP request is answered by a filter; an unexpected one fails the test.
+ * show. Every HTTP request is answered by a filter: 404 on this site, 200 elsewhere.
  */
 final class DestinationValidatorTest extends TestCase {
 
 	private const HOOK   = 'pv_redirects_validate_destinations';
+	private const CHECK_ALL_HOOK = 'pv_redirects_check_all_destinations';
 	private const OPTION = 'pv_redirects_validation';
 
 	/** @var list<string> "METHOD url" of every request made. */
@@ -47,7 +48,7 @@ final class DestinationValidatorTest extends TestCase {
 			$this->requests[] = $request;
 			static::assertSame( 0, $arguments['redirection'], 'WordPress must not follow redirects uncounted' );
 			static::assertTrue( $arguments['reject_unsafe_urls'] );
-			$answer = $this->answers[$request] ?? $this->answers[$url] ?? [ 200, '' ];
+			$answer = $this->answers[$request] ?? $this->answers[$url] ?? [ str_starts_with( $url, home_url() ) ? 404 : 200, '' ];
 
 			return $answer instanceof WP_Error ? $answer : [
 				'headers'  => $answer[1] === '' ? [] : [ 'location' => $answer[1] ],
@@ -154,9 +155,7 @@ final class DestinationValidatorTest extends TestCase {
 		$parent    = self::factory()->post->create( [ 'post_type' => 'page', 'post_name' => 'parent' ] );
 		$child     = self::factory()->post->create( [ 'post_type' => 'page', 'post_name' => 'child', 'post_parent' => $parent ] );
 		$draft     = self::factory()->post->create( [ 'post_status' => 'draft' ] );
-		$renamed   = self::factory()->post->create( [ 'post_name' => 'current-name' ] );
 		$permalink = get_permalink( $child );
-		add_post_meta( $renamed, '_wp_old_slug', 'former-name' );
 		self::factory()->category->create( [ 'slug' => 'news' ] );
 
 		$expected = [
@@ -165,12 +164,6 @@ final class DestinationValidatorTest extends TestCase {
 			'parent'                => [ 'ok', 'found' ],
 			$permalink.'#part'      => [ 'ok', 'found' ],
 			(string) $child         => [ 'ok', 'found' ],
-			(string) $draft         => [ 'broken', 'missing' ],
-			'/?p=99999999'          => [ 'broken', 'missing' ],
-			'/nothing-here/'        => [ 'broken', 'missing' ],
-			'/parent/nothing-here/' => [ 'broken', 'missing' ],
-			'/current/'             => [ 'unknown', 'similar_page' ],
-			'/former-name/'         => [ 'unknown', 'similar_page' ],
 			'/category/news/'       => [ 'unknown', 'not_a_page' ],
 			'/files/report.pdf'     => [ 'unknown', 'not_a_page' ],
 			'/wp-content/uploads/'  => [ 'unknown', 'not_a_page' ],
@@ -183,7 +176,37 @@ final class DestinationValidatorTest extends TestCase {
 			static::assertSame( [ $status, $reason ], [ $entry['status'], $entry['reason'] ], (string) $destination );
 		}
 
-		static::assertSame( [], $this->requests, 'Local addresses never cause a request' );
+		static::assertSame( [], $this->requests, 'These local addresses never cause a request' );
+
+		// Only a page that looks missing is confirmed by asking the site itself.
+		$this->check( (string) $draft, '/?p=99999999', '/parent/nothing-here/' );
+		static::assertSame( [ 'gone', 'gone', 'gone' ], array_column( DestinationValidator::load(), 'reason' ) );
+		static::assertSame(
+			[ 'GET '.home_url( "/?p=$draft" ), 'GET '.home_url( '/?p=99999999' ), 'GET '.home_url( '/parent/nothing-here/' ) ],
+			$this->requests
+		);
+	}
+
+	public function testPageThatOnlyAPluginKnowsPasses(): void {
+		$this->answers = [
+			home_url( '/generated/' ) => [ 200, '' ],
+			home_url( '/renamed/' )   => [ 301, home_url( '/new-name/' ) ],
+		];
+		$this->check( '/generated/', '/renamed/' );
+		static::assertSame( [ 'ok', 'ok' ], array_column( DestinationValidator::load(), 'status' ) );
+	}
+
+	public function testMissingPageWaitsForARequestAndStaysBrokenMeanwhile(): void {
+		$this->check( '/gone-1/', '/gone-2/', '/gone-3/', '/gone-4/' );
+		static::assertSame( [ 'broken', 'broken', 'broken', 'unknown' ], array_column( DestinationValidator::load(), 'status' ) );
+		static::assertNull( DestinationValidator::resultFor( '/gone-4/', DestinationValidator::load() )['next_check_at'] );
+
+		$this->makeDueAndRun( false );
+		static::assertCount( 6, $this->requests );
+		static::assertSame( 'broken', $this->statusOf( '/gone-3/' ) );
+
+		DestinationValidator::run();
+		static::assertSame( [ 'broken', 'broken', 'broken', 'broken' ], array_column( DestinationValidator::load(), 'status' ) );
 	}
 
 	public function testCustomRewriteRuleIsUnknown(): void {
@@ -211,7 +234,7 @@ final class DestinationValidatorTest extends TestCase {
 		DestinationValidator::run();
 
 		static::assertSame( 'redirect', DestinationValidator::load()['/second/']['reason'] );
-		static::assertSame( 'missing', DestinationValidator::load()['/missing-target/']['reason'] );
+		static::assertSame( 'gone', DestinationValidator::load()['/missing-target/']['reason'] );
 
 		foreach ( [ '/slash', '/ping/', '/pong/', '/grow/x' ] as $looping ) {
 			static::assertSame( 'loop', DestinationValidator::load()[$looping]['reason'], $looping );
@@ -249,21 +272,11 @@ final class DestinationValidatorTest extends TestCase {
 		static::assertSame( 'ok', $this->statusOf( 'https://example.com/no-head2' ) );
 	}
 
-	public function testFollowedRedirectsCount(): void {
-		$this->answers = [
-			'http://example.com/old'      => [ 301, 'https://example.com/old' ],
-			'https://example.com/old'     => [ 302, '/new#top' ],
-			'https://example.com/circle'  => [ 302, 'https://example.com/circle' ],
-		];
-		$this->check( 'http://example.com/old' );
-		static::assertSame( [ 'HEAD http://example.com/old', 'HEAD https://example.com/old', 'HEAD https://example.com/new' ], $this->requests );
-		static::assertSame( 'ok', $this->statusOf( 'http://example.com/old' ) );
-
-		$this->requests = [];
-		$this->check( 'https://example.com/circle' );
-		static::assertCount( 3, $this->requests );
-		static::assertSame( 'too_many_redirects', DestinationValidator::load()['https://example.com/circle']['reason'] );
-		static::assertSame( 'unknown', $this->statusOf( 'https://example.com/circle' ) );
+	public function testRedirectPassesWithoutBeingFollowed(): void {
+		$this->answers = [ 'https://example.com/old' => [ 301, 'https://example.com/new' ] ];
+		$this->check( 'https://example.com/old' );
+		static::assertSame( [ 'HEAD https://example.com/old' ], $this->requests );
+		static::assertSame( 'ok', $this->statusOf( 'https://example.com/old' ) );
 	}
 
 	/**
@@ -280,6 +293,9 @@ final class DestinationValidatorTest extends TestCase {
 	public function externalAnswers(): array {
 		return [
 			200 => [ 200, 'ok', 1 ],
+			204 => [ 204, 'ok', 1 ],
+			301 => [ 301, 'ok', 1 ],
+			302 => [ 302, 'ok', 1 ],
 			401 => [ 401, 'unknown', 2 ],
 			403 => [ 403, 'unknown', 2 ],
 			404 => [ 404, 'broken', 2 ],
@@ -323,6 +339,90 @@ final class DestinationValidatorTest extends TestCase {
 		static::assertSame( [ 'unknown', 'unknown' ], array_column( DestinationValidator::load(), 'status' ) );
 	}
 
+	// ---------------------------------------------------------------- check all
+
+	public function testCheckAllRunsInSpacedBatchesUntilDone(): void {
+		$urls = array_map( static fn ( int $number ): string => "https://example.com/page-$number", range( 1, 12 ) );
+		$this->check( ...$urls );
+		$this->requests = [];
+		DestinationValidator::startCheckAll();
+		static::assertSame( 12, DestinationValidator::countDue() );
+
+		DestinationValidator::run();
+		static::assertSame( [], $this->requests, 'The daily run leaves the work to the batches' );
+
+		foreach ( [ 5, 10, 12 ] as $batch => $expected_requests ) {
+			$this->runCheckAllEvent();
+			static::assertCount( $expected_requests, $this->requests );
+			$next = wp_next_scheduled( self::CHECK_ALL_HOOK );
+
+			if ( $batch < 2 ) {
+				static::assertEqualsWithDelta( time() + 15 * MINUTE_IN_SECONDS, $next, 2 );
+				DestinationValidator::startCheckAll();
+				static::assertSame( 12 - $expected_requests, DestinationValidator::countDue(), 'A second start does not start over' );
+			}
+		}
+
+		static::assertFalse( $next, 'Nothing is scheduled once everything is checked' );
+		static::assertEqualsCanonicalizing( array_map( static fn ( string $url ): string => 'HEAD '.$url, $urls ), $this->requests );
+	}
+
+	public function testRepeatedCheckAllIsNotEvidenceOverTime(): void {
+		$url           = 'https://example.com/slow';
+		$this->answers = [ $url => new WP_Error( 'http_request_failed', 'Timed out' ) ];
+		$this->check( $url );
+
+		for ( $click = 0; $click < 4; ++$click ) {
+			DestinationValidator::startCheckAll();
+			$this->runCheckAllEvent();
+		}
+
+		static::assertCount( 5, $this->requests );
+		static::assertSame( 'unknown', $this->statusOf( $url ) );
+		static::assertSame( 1, DestinationValidator::load()[$url]['streak'] );
+	}
+
+	public function testCheckAllBatchCountsFallbackRequestsAndFinishes(): void {
+		$urls = [];
+
+		for ( $number = 1; $number <= 4; ++$number ) {
+			$urls[]                               = "https://example.com/gone-$number";
+			$this->answers[ end( $urls ) ] = [ 404, '' ];
+		}
+
+		update_option( 'pv_redirects', array_map( static fn ( string $url ): array => [ 'to' => $url, 'status' => 301 ], array_combine( [ '/1/', '/2/', '/3/', '/4/' ], $urls ) ) );
+		$this->turnOn();
+		DestinationValidator::startCheckAll();
+		$this->runCheckAllEvent();
+		static::assertCount( 5, $this->requests );
+		$this->runCheckAllEvent();
+		static::assertSame( [ 'broken', 'broken', 'broken', 'broken' ], array_column( DestinationValidator::load(), 'status' ) );
+		static::assertFalse( wp_next_scheduled( self::CHECK_ALL_HOOK ) );
+	}
+
+	public function testTurningOffStopsCheckAll(): void {
+		$this->check( '/' );
+		DestinationValidator::startCheckAll();
+		Settings::update( [ 'validate_destinations' => false ] );
+		static::assertFalse( wp_next_scheduled( self::CHECK_ALL_HOOK ) );
+	}
+
+	public function testRestStartsCheckAllOnlyForAdministratorsWhileOn(): void {
+		$start = static fn () => rest_do_request( new WP_REST_Request( 'POST', '/pv-redirects/v1/validation/check-all' ) );
+		wp_set_current_user( 0 );
+		static::assertSame( 401, $start()->get_status() );
+
+		wp_set_current_user( self::factory()->user->create( [ 'role' => 'administrator' ] ) );
+		static::assertSame( 409, $start()->get_status() );
+		static::assertArrayNotHasKey( 'check_all', $this->listEntries( 'all' ) );
+
+		$this->check( '/' );
+		static::assertSame( [ 'is_running' => false, 'remaining' => 0 ], $this->listEntries( 'broken' )['check_all'] );
+		$response = $start();
+		static::assertSame( 202, $response->get_status() );
+		static::assertSame( [ 'is_running' => true, 'remaining' => 1 ], $response->get_data()['data'] );
+	}
+
 	// ---------------------------------------------------------------- back-off and storage
 
 	/**
@@ -348,7 +448,8 @@ final class DestinationValidatorTest extends TestCase {
 	public function backOffSchedules(): array {
 		return [
 			'local pass'      => [ '/', 200, [ 1, 2, 4, 8, 16, 30, 30 ] ],
-			'local failure'   => [ '/nothing-here/', 200, [ 1, 2, 4, 7, 7 ] ],
+			'local failure'   => [ 'http://section/', 200, [ 1, 2, 4, 7, 7 ] ],
+			'local missing'   => [ '/nothing-here/', 200, [ 1, 2, 4, 8, 16, 30, 30 ] ],
 			'external pass'   => [ 'https://example.com/page', 200, [ 7, 14, 28, 56, 90, 90 ] ],
 			'external broken' => [ 'https://example.com/page', 404, [ 1, 2, 4, 8, 16, 30, 30 ] ],
 			'external 503'    => [ 'https://example.com/page', 503, [ 1, 2, 4, 8, 16, 30, 30 ] ],
@@ -371,6 +472,7 @@ final class DestinationValidatorTest extends TestCase {
 	public function testALateCronRunDoesNotSkipTheNextDay(): void {
 		$this->check( '/' );
 		$entries             = DestinationValidator::load();
+		$entries['/']['checked'] -= 18 * HOUR_IN_SECONDS;
 		$entries['/']['due'] = time() + 6 * HOUR_IN_SECONDS;
 		update_option( self::OPTION, $entries, false );
 		DestinationValidator::run();
@@ -389,8 +491,9 @@ final class DestinationValidatorTest extends TestCase {
 		$this->turnOn();
 		DestinationValidator::run();
 		static::assertCount( 410, DestinationValidator::load() );
+		static::assertCount( 3, $this->requests );
 		DestinationValidator::run();
-		static::assertCount( 420, DestinationValidator::load() );
+		static::assertCount( 420, DestinationValidator::load(), 'Entries waiting for a request let new ones go first' );
 	}
 
 	public function testChangedDestinationIsRecheckedAndUnusedEntryDropped(): void {
@@ -413,6 +516,7 @@ final class DestinationValidatorTest extends TestCase {
 
 	public function testUninstallRemovesResultsAndEvent(): void {
 		$this->check( '/nothing-here/' );
+		DestinationValidator::startCheckAll();
 
 		if ( ! defined( 'WP_UNINSTALL_PLUGIN' ) ) {
 			define( 'WP_UNINSTALL_PLUGIN', 'pv-redirects/pv-redirects.php' );
@@ -421,6 +525,7 @@ final class DestinationValidatorTest extends TestCase {
 		require dirname( __DIR__ ).'/uninstall.php';
 		static::assertFalse( get_option( self::OPTION ) );
 		static::assertFalse( wp_next_scheduled( self::HOOK ) );
+		static::assertFalse( wp_next_scheduled( self::CHECK_ALL_HOOK ) );
 	}
 
 	// ---------------------------------------------------------------- results in REST
@@ -472,10 +577,20 @@ final class DestinationValidatorTest extends TestCase {
 		DestinationValidator::run();
 	}
 
-	private function makeDueAndRun(): void {
-		$entries = array_map( static fn ( array $entry ): array => [ 'due' => 0 ] + $entry, DestinationValidator::load() );
+	/** Pretend every wait is over; $is_later also moves the last check into the past. */
+	private function makeDueAndRun( bool $is_later = true ): void {
+		$entries = array_map(
+			static fn ( array $entry ): array => [ 'due' => 0, 'checked' => $entry['checked'] - ( $is_later ? DAY_IN_SECONDS : 0 ) ] + $entry,
+			DestinationValidator::load()
+		);
 		update_option( self::OPTION, $entries, false );
 		DestinationValidator::run();
+	}
+
+	/** Like WP-Cron: take the event off the schedule, then run it. */
+	private function runCheckAllEvent(): void {
+		wp_clear_scheduled_hook( self::CHECK_ALL_HOOK );
+		do_action( self::CHECK_ALL_HOOK );
 	}
 
 	private function statusOf( string $destination ): string {

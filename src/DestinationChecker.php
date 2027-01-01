@@ -2,24 +2,18 @@
 
 namespace PV\Redirects;
 
-use WP_Http;
-
 use function __;
 use function array_diff;
-use function array_filter;
 use function array_intersect;
 use function array_keys;
 use function array_merge;
-use function esc_sql;
 use function explode;
 use function file_exists;
 use function get_current_blog_id;
 use function get_post_types;
-use function get_posts;
 use function get_site_by_path;
 use function gethostbyname;
 use function home_url;
-use function implode;
 use function in_array;
 use function is_array;
 use function is_multisite;
@@ -34,7 +28,6 @@ use function preg_replace;
 use function rawurldecode;
 use function rest_get_url_prefix;
 use function rtrim;
-use function sanitize_title;
 use function sprintf;
 use function str_contains;
 use function str_starts_with;
@@ -42,10 +35,8 @@ use function strlen;
 use function strtolower;
 use function substr;
 use function url_to_postid;
-use function wp_basename;
 use function wp_http_validate_url;
 use function wp_parse_url;
-use function wp_remote_retrieve_header;
 use function wp_remote_retrieve_response_code;
 use function wp_safe_remote_get;
 use function wp_safe_remote_head;
@@ -139,6 +130,8 @@ final class DestinationChecker {
 
 	/**
 	 * Check an address on this site with the rules in memory and a few queries; no request.
+	 * `unconfirmed` means no published page was found, so only a request can settle it: a
+	 * plugin may generate the page, or WordPress may redirect to a similar or renamed one.
 	 *
 	 * @param  Map  $map
 	 *
@@ -169,28 +162,28 @@ final class DestinationChecker {
 		if ( $post_id > 0 ) {
 			return is_post_publicly_viewable( $post_id )
 				? [ 'status' => 'ok', 'reason' => 'found' ]
-				: [ 'status' => 'broken', 'reason' => 'missing' ];
+				: [ 'status' => 'unknown', 'reason' => 'unconfirmed' ];
 		}
 
 		if ( $path === '/' || self::looksLikeFile( $path ) || ! self::asksForOnePost( $path ) ) {
 			return [ 'status' => 'unknown', 'reason' => 'not_a_page' ];
 		}
 
-		return self::hasSimilarPost( $path )
-			? [ 'status' => 'unknown', 'reason' => 'similar_page' ]
-			: [ 'status' => 'broken', 'reason' => 'missing' ];
+		return [ 'status' => 'unknown', 'reason' => 'unconfirmed' ];
 	}
 
 	/**
-	 * Check an address on another site. Every request, including a GET fallback and each
-	 * followed redirect, takes one from $requests_left. Null when that runs out first.
+	 * Ask an address whether it exists. Any 2xx or 3xx passes; redirects are not followed.
+	 * Every request, a GET fallback included, takes one from $requests_left. Null when that
+	 * runs out first.
+	 *
+	 * @param  'HEAD'|'GET'  $method  GET skips the cheaper first try.
 	 *
 	 * @return Verdict|null
 	 */
-	public static function checkExternal( string $url, int &$requests_left ): ?array {
+	public static function checkByRequest( string $url, int &$requests_left, string $method = 'HEAD' ): ?array {
 		// What visitors are sent: wp_redirect() applies the same encoding.
-		$url    = explode( '#', wp_sanitize_redirect( $url ) )[0];
-		$method = 'HEAD';
+		$url = explode( '#', wp_sanitize_redirect( $url ) )[0];
 
 		while ( $requests_left > 0 ) {
 			--$requests_left;
@@ -207,15 +200,7 @@ final class DestinationChecker {
 				];
 			}
 
-			$code     = (int) wp_remote_retrieve_response_code( $response );
-			$location = wp_remote_retrieve_header( $response, 'location' );
-			$location = is_string( $location ) ? $location : ( $location[0] ?? '' );
-
-			if ( $code >= 300 && $code < 400 && $location !== '' ) {
-				$url    = explode( '#', WP_Http::make_absolute_url( $location, $url ) )[0];
-				$method = 'HEAD';
-				continue;
-			}
+			$code = (int) wp_remote_retrieve_response_code( $response );
 
 			// Some servers refuse or mishandle HEAD, so a refusal counts only after a GET.
 			if ( $method === 'HEAD' && ( ( $code >= 400 && $code < 500 && $code !== 429 ) || $code === 501 ) ) {
@@ -246,23 +231,19 @@ final class DestinationChecker {
 				return __( 'This is not a valid web address.', 'pv-redirects' );
 			case 'loop':
 				return __( 'This redirect leads back to itself, so visitors never arrive.', 'pv-redirects' );
-			case 'missing':
-				return __( 'No published page was found at this address.', 'pv-redirects' );
+			case 'unconfirmed':
+				return __( 'No published page was found. Waiting for a request to confirm this.', 'pv-redirects' );
 			case 'gone':
 				/* translators: %d: HTTP status code. */
-				return sprintf( __( 'The other site says this page does not exist (HTTP %d).', 'pv-redirects' ), $code );
+				return sprintf( __( 'This page does not exist (HTTP %d).', 'pv-redirects' ), $code );
 			case 'no_answer':
 				return __( 'The address did not answer. The site may be down, or this server may not be able to reach it.', 'pv-redirects' );
 			case 'refused':
 			case 'server_error':
 				/* translators: %d: HTTP status code. */
-				return sprintf( __( 'The other site did not give a clear answer (HTTP %d). The page may still work for visitors.', 'pv-redirects' ), $code );
-			case 'too_many_redirects':
-				return __( 'The address redirects too many times to check.', 'pv-redirects' );
+				return sprintf( __( 'The address did not give a clear answer (HTTP %d). The page may still work for visitors.', 'pv-redirects' ), $code );
 			case 'request_not_allowed':
 				return __( 'WordPress does not allow this server to contact this address.', 'pv-redirects' );
-			case 'similar_page':
-				return __( 'No page has exactly this address, but WordPress may send visitors to a similar one.', 'pv-redirects' );
 			case 'wildcard':
 				return __( 'Cannot be checked: the destination depends on the matched text.', 'pv-redirects' );
 			case 'not_web_address':
@@ -422,48 +403,6 @@ final class DestinationChecker {
 	}
 
 	/**
-	 * Whether WordPress may rescue a 404 here: redirect_guess_404_permalink() matches the start
-	 * of a slug, and wp_old_slug_redirect() matches a former one.
-	 */
-	private static function hasSimilarPost( string $path ): bool {
-		global $wpdb;
-
-		$slug = sanitize_title( wp_basename( rawurldecode( $path ) ) );
-
-		if ( $slug === '' ) {
-			return false;
-		}
-
-		$post_types = array_filter( get_post_types( [ 'exclude_from_search' => false ] ), 'is_post_type_viewable' );
-
-		if ( $post_types === [] ) {
-			return false;
-		}
-
-		$type_list = "'".implode( "', '", esc_sql( $post_types ) )."'";
-		$similar   = $wpdb->get_var(
-			$wpdb->prepare(
-				"SELECT ID FROM {$wpdb->posts} WHERE post_name LIKE %s AND post_status = 'publish' AND post_type IN ( {$type_list} ) LIMIT 1", // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- Post type names are escaped above.
-				$wpdb->esc_like( $slug ).'%'
-			)
-		); // phpcs:ignore WordPress.DB.DirectDatabaseQuery -- No API matches the start of a slug; runs only in a bounded cron job.
-
-		if ( $similar !== null ) {
-			return true;
-		}
-
-		return get_posts(
-			[
-				'post_type'   => $post_types,
-				'meta_key'    => '_wp_old_slug', // phpcs:ignore WordPress.DB.SlowDBQuery.slow_db_query_meta_key -- Bounded cron job.
-				'meta_value'  => $slug, // phpcs:ignore WordPress.DB.SlowDBQuery.slow_db_query_meta_value -- Bounded cron job.
-				'numberposts' => 1,
-				'fields'      => 'ids',
-			]
-		) !== [];
-	}
-
-	/**
 	 * Tell "this server may not ask" from "nobody answered". wp_http_validate_url() also fails
 	 * when a host name does not resolve, which is a missing answer.
 	 */
@@ -485,7 +424,7 @@ final class DestinationChecker {
 	 * @return Verdict
 	 */
 	private static function verdictForCode( int $code ): array {
-		if ( $code >= 200 && $code < 300 ) {
+		if ( $code >= 200 && $code < 400 ) {
 			return [ 'status' => 'ok', 'reason' => 'answered', 'code' => $code ];
 		}
 

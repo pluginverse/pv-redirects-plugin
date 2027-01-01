@@ -44,7 +44,7 @@ Yes. Use the Redirect panel in the editor for a public post type. By default, ma
 
 = Does the plugin contact other websites? =
 
-Not by default. If you turn on "Check destinations", your server requests the addresses on other websites that your redirects point to, at most 3 requests a day, to see whether they still answer. As with any WordPress request, the other website sees your server's address and your site's URL. Destinations on your own site are looked up without a request. Redirects are never changed by these checks.
+Not by default. If you turn on "Check destinations", your server requests the addresses on other websites that your redirects point to, at most 3 requests a day, to see whether they still answer. "Check all" does this sooner, at most 5 requests every 15 minutes. As with any WordPress request, the other website sees your server's address and your site's URL. Destinations on your own site are looked up in the database, and a page that looks missing is confirmed with a request to your own site. Redirects are never changed by these checks.
 
 == Screenshots ==
 

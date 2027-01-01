@@ -28,8 +28,8 @@ use function substr;
 use function trim;
 
 /**
- * WP-CLI: `wp pv-redirects <command>` — rebuild, migrate, list, validation, create, delete,
- * match and test. Agent-native: no interactivity or prompts, deterministic output; list output
+ * WP-CLI: `wp pv-redirects <command>` — rebuild, migrate, list, validation, check-all, create,
+ * delete, match and test. Agent-native: no interactivity or prompts, deterministic output; list output
  * honors --format=table|json|csv and migrate supports --dry-run. The match/test
  * diagnostics run the exact same cascade as the front-end read path via
  * RedirectHandler::matchForPath().
@@ -222,8 +222,7 @@ final class Cli {
 
 	/**
 	 * Show what the opt-in destination checks found. Only reports: no check runs and no
-	 * redirect changes. To check what is due now, run
-	 * `wp cron event run pv_redirects_validate_destinations`.
+	 * redirect changes. Use `wp pv-redirects check-all` to check everything again.
 	 *
 	 * ## OPTIONS
 	 *
@@ -271,9 +270,7 @@ final class Cli {
 
 		$format = self::formatArg( $assoc_args );
 
-		if ( ! DestinationValidator::isEnabled() ) {
-			WP_CLI::error( __( 'Destination checks are off. Turn on "Check destinations" in the PV Redirects settings first.', 'pv-redirects' ) );
-		}
+		self::requireDestinationChecks();
 
 		$entries = DestinationValidator::load();
 		$items   = [];
@@ -297,6 +294,48 @@ final class Cli {
 		}
 
 		Utils\format_items( $format, $items, [ 'request', 'destination', 'result', 'message', 'checked_at', 'next_check_at', 'post_id' ] );
+	}
+
+	/**
+	 * Check every destination again, without waiting for the daily checks. Runs in the
+	 * background through WP-Cron: at most 5 HTTP requests at a time, 15 minutes apart, so
+	 * other websites do not see a burst. See the results with `wp pv-redirects validation`.
+	 *
+	 * ## EXAMPLES
+	 *
+	 *     wp pv-redirects check-all
+	 *
+	 * @subcommand check-all
+	 */
+	public function checkAll(): void {
+		if ( ! class_exists( 'WP_CLI' ) ) {
+			return;
+		}
+
+		self::requireDestinationChecks();
+
+		if ( DestinationValidator::isCheckAllRunning() ) {
+			WP_CLI::success(
+				sprintf(
+					/* translators: %d: number of destinations. */
+					__( 'Already checking; %d destinations left.', 'pv-redirects' ),
+					DestinationValidator::countDue()
+				)
+			);
+
+			return;
+		}
+
+		DestinationValidator::startCheckAll();
+
+		WP_CLI::success(
+			sprintf(
+				/* translators: 1: number of destinations, 2: HTTP requests per batch. */
+				__( 'Checking %1$d destinations in the background, at most %2$d requests every 15 minutes.', 'pv-redirects' ),
+				DestinationValidator::countDue(),
+				DestinationValidator::MAX_REQUESTS_PER_BATCH
+			)
+		);
 	}
 
 	/**
@@ -573,6 +612,13 @@ final class Cli {
 				$match['rule']['status']
 			)
 		);
+	}
+
+	/** Stop with an error while the opt-in destination checks are off. */
+	private static function requireDestinationChecks(): void {
+		if ( class_exists( 'WP_CLI' ) && ! DestinationValidator::isEnabled() ) {
+			WP_CLI::error( __( 'Destination checks are off. Turn on "Check destinations" in the PV Redirects settings first.', 'pv-redirects' ) );
+		}
 	}
 
 	/**

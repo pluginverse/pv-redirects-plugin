@@ -109,8 +109,9 @@ add_action( 'admin_enqueue_scripts', '\PV\Redirects\Admin::enqueueAssets' );
 add_action( 'enqueue_block_editor_assets', '\PV\Redirects\Admin::enqueueSidebar' );
 add_action( 'init', '\PV\Redirects\Admin::registerMeta', 99 ); // Exposes _pv_redirect_* meta to REST so the editor sidebar can save it.
 
-// Opt-in destination checks; the event exists only while the validate_destinations setting is on.
+// Opt-in destination checks; the events exist only while the validate_destinations setting is on.
 add_action( 'pv_redirects_validate_destinations', '\PV\Redirects\DestinationValidator::run', 10, 0 );
+add_action( 'pv_redirects_check_all_destinations', '\PV\Redirects\DestinationValidator::runCheckAllBatch', 10, 0 );
 
 // WP-CLI.
 if ( defined( 'WP_CLI' ) && WP_CLI ) {

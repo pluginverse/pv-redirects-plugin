@@ -12,6 +12,7 @@ import {
 	deletePostRedirect,
 	deleteRedirect,
 	listRedirectEntries,
+	startCheckAll,
 	updatePostRedirect,
 	updateRedirect,
 } from '../api';
@@ -158,6 +159,8 @@ export default function RedirectsManager( { pushNotice } ) {
 		standalone: 0,
 		post: 0,
 	} );
+	const [ checkAll, setCheckAll ] = useState( null );
+	const [ isStartingCheckAll, setIsStartingCheckAll ] = useState( false );
 	const [ hasLoaded, setHasLoaded ] = useState( false );
 	const [ page, setPage ] = useState( 1 );
 	const [ totalPages, setTotalPages ] = useState( 1 );
@@ -194,6 +197,7 @@ export default function RedirectsManager( { pushNotice } ) {
 				post: data.counts?.post ?? 0,
 				broken: data.counts?.broken,
 			} );
+			setCheckAll( data.check_all ?? null );
 			setHasLoaded( true );
 			setPage( data.page ?? targetPage );
 			setTotalPages(
@@ -317,6 +321,18 @@ export default function RedirectsManager( { pushNotice } ) {
 		pushNotice( 'success', savedMessage );
 		setPostModalRow( null );
 		await load( activeSource, page );
+	}
+
+	async function handleCheckAll() {
+		setIsStartingCheckAll( true );
+
+		try {
+			setCheckAll( await startCheckAll() );
+		} catch ( error ) {
+			pushNotice( 'error', error.message );
+		} finally {
+			setIsStartingCheckAll( false );
+		}
 	}
 
 	async function handleDelete( row ) {
@@ -470,6 +486,36 @@ export default function RedirectsManager( { pushNotice } ) {
 									'Legacy redirects attached to pages or posts. Edit or remove them here — new redirects should be created with Add Redirect above.',
 									'pv-redirects'
 								) }
+							</p>
+						) }
+						{ tab.name === 'broken' && checkAll !== null && (
+							<p>
+								<Button
+									variant="secondary"
+									isBusy={ isStartingCheckAll }
+									disabled={
+										isStartingCheckAll ||
+										checkAll.is_running
+									}
+									onClick={ handleCheckAll }
+								>
+									{ __( 'Check all', 'pv-redirects' ) }
+								</Button>{ ' ' }
+								<span className="description">
+									{ checkAll.is_running
+										? sprintf(
+												/* translators: %d: number of destinations. */
+												__(
+													'Checking in the background. Destinations left: %d. Reload this page to see progress.',
+													'pv-redirects'
+												),
+												checkAll.remaining
+											)
+										: __(
+												'Checks every destination again in the background, a few every 15 minutes so that other websites do not block this one.',
+												'pv-redirects'
+											) }
+								</span>
 							</p>
 						) }
 						{ loadError !== '' && (

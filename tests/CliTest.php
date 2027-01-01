@@ -71,6 +71,17 @@ namespace PV\Redirects\Tests {
 			self::assertSame( 'broken', \WP_CLI::$messages[0][0]['result'] );
 		}
 
+		public function testCheckAllStartsOnce(): void {
+			OptionStore::set( '/good/', '/', 301 );
+			Settings::update( [ 'validate_destinations' => true ] );
+			\WP_CLI::$messages = [];
+			( new Cli() )->checkAll();
+			( new Cli() )->checkAll();
+			self::assertTrue( DestinationValidator::isCheckAllRunning() );
+			self::assertStringContainsString( 'Checking 1 destinations', \WP_CLI::$messages[0] );
+			self::assertStringContainsString( 'Already checking; 1 destinations left', \WP_CLI::$messages[1] );
+		}
+
 		public function testValidationFailsClearlyWhenOff(): void {
 			$this->expectException( \RuntimeException::class );
 			$this->expectExceptionMessage( 'Destination checks are off' );

@@ -238,6 +238,18 @@ final class RestController {
 
 		register_rest_route(
 			self::API_NAMESPACE,
+			'/validation/check-all',
+			[
+				[
+					'methods'             => WP_REST_Server::CREATABLE,
+					'callback'            => '\PV\Redirects\RestController::startCheckAll',
+					'permission_callback' => '\PV\Redirects\RestController::canManage',
+				],
+			]
+		);
+
+		register_rest_route(
+			self::API_NAMESPACE,
 			'/settings',
 			[
 				[
@@ -425,19 +437,43 @@ final class RestController {
 			}
 		}
 
-		return new WP_REST_Response(
-			[
-				'success' => true,
-				'data'    => [
-					'entries'  => $entries,
-					'total'    => $total,
-					'counts'   => $counts,
-					'page'     => $page,
-					'per_page' => $per_page,
-				],
-			],
-			200
-		);
+		$data = [
+			'entries'  => $entries,
+			'total'    => $total,
+			'counts'   => $counts,
+			'page'     => $page,
+			'per_page' => $per_page,
+		];
+
+		if ( $validation !== null ) {
+			$data['check_all'] = self::checkAllProgress();
+		}
+
+		return new WP_REST_Response( [ 'success' => true, 'data' => $data ], 200 );
+	}
+
+	/**
+	 * POST /validation/check-all — check every destination again, in spaced batches (202; 409
+	 * pv_redirects_checks_off while destination checks are off).
+	 */
+	public static function startCheckAll(): WP_REST_Response|WP_Error {
+		if ( ! DestinationValidator::isEnabled() ) {
+			return self::error( 'pv_redirects_checks_off', __( 'Turn on "Check destinations" in the settings first.', 'pv-redirects' ), 409 );
+		}
+
+		DestinationValidator::startCheckAll();
+
+		return new WP_REST_Response( [ 'success' => true, 'data' => self::checkAllProgress() ], 202 );
+	}
+
+	/**
+	 * @return array{is_running: bool, remaining: int}
+	 */
+	private static function checkAllProgress(): array {
+		return [
+			'is_running' => DestinationValidator::isCheckAllRunning(),
+			'remaining'  => DestinationValidator::countDue(),
+		];
 	}
 
 	/**

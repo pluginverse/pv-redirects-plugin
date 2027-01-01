@@ -102,7 +102,7 @@ redirect manager — CLI-first, no jQuery, wildcard-capable.
 ### Destination checks (opt-in)
 
 - Off unless the `validate_destinations` setting is on. While off there is no cron event and no
-  check, and REST output carries nothing about checks. The setting is not part of the map, so
+  check, the check-all route returns 409, and REST output carries nothing about checks. The setting is not part of the map, so
   switching it does not fire `pv/redirects/changed`.
 - While on, one daily event, `pv_redirects_validate_destinations`, exists. Every map rebuild, and so
   every settings write and activation, makes the event match the setting. Turning the setting off,
@@ -111,26 +111,32 @@ redirect manager — CLI-first, no jQuery, wildcard-capable.
 - Each distinct destination of an active rule is checked once, however many rules share it. A changed
   destination is due on the next run. Results for destinations no rule uses are dropped. A run with
   nothing due and nothing to drop writes nothing.
-- Limits per run: 3 HTTP requests, counting GET fallbacks and followed redirects, and 200 local
-  lookups. Longest overdue goes first. Destinations judged from their text alone are not limited.
-- The wait doubles with every check in a row that gives the same reason. Local: 1 to 30 days when it
-  passes or cannot be checked, 1 to 7 days when broken. External: 7 to 90 days when it passes or
-  cannot be checked, 1 to 30 days when broken or unclear. A destination is due up to 12 hours
+- Limits per daily run: 3 HTTP requests, counting GET fallbacks and requests to this site, and 200
+  local lookups. Longest overdue goes first. Destinations judged from their text alone are not limited.
+- The wait doubles with every check in a row that gives the same reason. Settled without a
+  request: 1 to 30 days when it passes or cannot be checked, 1 to 7 days when broken. Settled by a
+  request: 7 to 90 days when it passes or cannot be checked, 1 to 30 days when broken or unclear.
+  Checks less than 12 hours apart count once. A destination is due up to 12 hours
   early, because WP-Cron runs late by a varying amount.
+- "Check all" (Broken tab, `wp pv-redirects check-all`, `POST /validation/check-all`) makes every
+  destination due and schedules a one-time event, `pv_redirects_check_all_destinations`. Each batch
+  makes at most 5 HTTP requests and 200 local lookups, and schedules another 15 minutes later while
+  anything is due. Starting it while a batch is scheduled changes nothing. The daily run skips itself
+  meanwhile. Turning the setting off, deactivating, and uninstalling stop it.
 - `broken`: a host without a dot that is not the site's own host (the message suggests the path it
-  was probably meant to be); a loop through the site's own rules; an unpublished or missing post
-  where WordPress would look for a single post or page; HTTP 404 or 410 confirmed by GET; no answer
-  in three checks in a row.
-- `ok`: a published post or page, the home page, another redirect rule, or an external 2xx, also
-  after redirects.
+  was probably meant to be); a loop through the site's own rules; HTTP 404 or 410 confirmed by GET;
+  no answer in three checks in a row.
+- `ok`: a published post or page, the home page, another redirect rule, or any 2xx or 3xx answer.
+  Redirects are not followed.
 - `unknown`: wildcard text in the destination, files, archives, custom rewrite rules, any path while
-  plain permalinks are used, a slug WordPress may redirect to a similar or renamed post, addresses
-  outside this site's path or on another network site, schemes other than HTTP(S), every other HTTP
+  plain permalinks are used, a missing page not yet confirmed by a request, addresses outside this site's path or on another network site, schemes other than HTTP(S), every other HTTP
   status, one or two checks without an answer, and addresses WordPress refuses to contact.
-- Local addresses never cause an HTTP request. External ones use `wp_safe_remote_head()` with a
-  5 second timeout; a 4xx other than 429, or a 501, is confirmed with a GET limited to 1 KB. Redirects
-  are followed one counted request at a time. If the limit runs out part-way, the destination stays
-  due; if a whole run is not enough, it is `unknown`.
+- Local addresses are looked up in the database. Only where WordPress would show a single post or page
+  and none is published does one GET to the site itself decide. Until a request is available the
+  destination stays due and keeps an earlier `broken` result.
+- External addresses use `wp_safe_remote_head()` with a 5 second timeout; a 4xx other than 429, or a
+  501, is confirmed with a GET limited to 1 KB. If the limit runs out part-way, the destination stays
+  due.
 
 ### Migration (QPPR → PV)
 
@@ -158,21 +164,23 @@ redirect manager — CLI-first, no jQuery, wildcard-capable.
   page/post-attached redirects (removing a post redirect clears only its `_pv_redirect_*` meta and
   never deletes the post), and settings panel — built on `@wordpress/components`, zero jQuery.
   Empty-state copy avoids WP-CLI jargon. While destination checks are on, each destination shows its
-  result below it, and a `Broken` tab lists the active redirects whose destination is broken.
+  result below it, and a `Broken` tab lists the active redirects whose destination is broken, with a `Check all`
+  button.
 - Editor sidebar panel "Redirect" manages the per-post redirect via REST-registered meta; the
   panel only enqueues for users holding the filterable redirect capability (ADR-0006) and never
   loads outside the post-edit screen. Destination help in the sidebar and both manager modals
   describes paths with or without a leading slash and numeric post IDs.
 - CLI (`wp pv-redirects`): `rebuild`, `migrate`, `list --format=…`, `validation --status=… --format=…`
-  (check results; an error while checks are off), `create`, `delete`, `match`, `test`. Non-interactive, JSON/CSV output for automation.
+  (check results), `check-all` (both an error while checks are off), `create`, `delete`, `match`, `test`. Non-interactive, JSON/CSV output for automation.
 - REST `pv-redirects/v1` (capability `manage_options`): standalone redirects CRUD (`/redirects`),
   unified paged listing with source filtering and counts (`/redirect-entries`), existing
   post-attached redirect read/update/delete (`/post-redirects`, `/post-redirects/{post_id}`;
   no creation route — `PUT` returns `404` when a post has no attached redirect, ADR-0011), and
   settings (`/settings`). While destination checks are on, `/redirect-entries` adds `counts.broken`
   and a `validation` object to each entry (`status`: `ok`, `broken`, `unknown`, or `pending`;
-  `message`; `checked_at`; `next_check_at`; null for inactive redirects), and `source=broken` lists
-  only broken ones. Success bodies are `{success, data}`; errors are standard `WP_Error`
+  `message`; `checked_at`; `next_check_at`; null for inactive redirects) and `check_all`
+  (`is_running`, `remaining`), and `source=broken` lists only broken ones. `POST
+  /validation/check-all` starts a check of everything. Success bodies are `{success, data}`; errors are standard `WP_Error`
   bodies with `pv_redirects_*` codes.
 - Collection `PUT /redirects` and `DELETE /redirects` accept the exact request key in JSON data;
   the admin uses these routes so encoded slashes never enter URL paths. Existing item routes

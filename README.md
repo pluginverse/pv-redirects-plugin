@@ -14,7 +14,7 @@ PV Redirects (Pluginverse Redirects) is a WordPress redirect manager built for s
 - **Destination checks** (opt-in, off by default): a daily job reports redirects that lead nowhere. See [Destination checks](#destination-checks).
 - **WP-components admin**: redirects table + settings under the **PV Redirects** menu, and an editor sidebar panel for per-post redirects. No jQuery anywhere.
 - **REST API** (`pv-redirects/v1`) backing the admin app; every write rebuilds the map.
-- **WP-CLI**: `list`, `validation`, `create`, `delete`, `match`, `test`, `rebuild`, `migrate` — agent-friendly with `--format=json|csv|table` and dry runs.
+- **WP-CLI**: `list`, `validation`, `check-all`, `create`, `delete`, `match`, `test`, `rebuild`, `migrate` — agent-friendly with `--format=json|csv|table` and dry runs.
 - **QPPR migration**: one idempotent command, with `--dry-run` and `--delete-source`.
 
 Requires PHP 8.2+ and WordPress 6.4+.
@@ -77,8 +77,10 @@ wp eval '\PV\Redirects\Settings::update( [ "validate_destinations" => true ] );'
 
 A daily cron event then looks for destinations that no longer work. Results appear under each destination in the admin table, in its **Broken** tab, and in [`wp pv-redirects validation`](#wp-pv-redirects-validation). Redirects are never changed.
 
-- **On this site:** looked up in the database, at most 200 a day, without an HTTP request.
-- **On other sites:** at most 3 HTTP requests a day, so a long list takes weeks to get through once.
+- **On this site:** looked up in the database, at most 200 a day. A page that looks missing is confirmed with one request to your own site.
+- **On other sites:** any 2xx or 3xx answer passes.
+- **Few requests:** at most 3 HTTP requests a day, so a long list takes weeks to get through once.
+- **Check all:** the button in the **Broken** tab, or [`wp pv-redirects check-all`](#wp-pv-redirects-check-all), checks everything again in the background, at most 5 requests every 15 minutes.
 - **Less and less often:** each time a destination passes, the wait doubles, up to 30 days for this site and 90 days for others. Edit a destination and it is checked on the next run.
 - **Broken or not confirmed:** a timeout, a refusal, or a server error is not proof that a page is gone. Such destinations, files, archives, and wildcards show as not confirmed.
 
@@ -130,9 +132,14 @@ Show what the opt-in [destination checks](#destination-checks) found. `--status`
 
    ```sh
    wp pv-redirects validation --status=broken --format=json
+   ```
 
-   # Check what is due now instead of waiting for the daily run.
-   wp cron event run pv_redirects_validate_destinations
+#### wp pv-redirects check-all
+
+Check every destination again without waiting for the daily checks. Runs in the background through WP-Cron, at most 5 HTTP requests every 15 minutes, until everything is checked. Running it again meanwhile only reports how many are left.
+
+   ```sh
+   wp pv-redirects check-all
    ```
 
 #### wp pv-redirects create

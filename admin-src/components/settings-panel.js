@@ -153,7 +153,7 @@ export default function SettingsPanel( { pushNotice, onSaved } ) {
 						<ToggleControl
 							label={ __( 'Check destinations', 'pv-redirects' ) }
 							help={ __(
-								'Once a day, look for redirects that lead nowhere and report them in the table. Contacts other websites at most 3 times a day. Never changes a redirect.',
+								'Once a day, look for redirects that lead nowhere and report them in the table. Makes at most 3 web requests a day. Never changes a redirect.',
 								'pv-redirects'
 							) }
 							checked={ settings.validate_destinations }
