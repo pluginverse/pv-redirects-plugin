@@ -274,6 +274,17 @@ final class DestinationValidatorTest extends TestCase {
 		static::assertSame( 'loop', DestinationValidator::load()[$post_id]['reason'] );
 	}
 
+	public function testRenamedPostRedirectingToItsNewAddressIsALoop(): void {
+		$post_id = self::factory()->post->create( [ 'post_name' => 'before' ] );
+		PostMetaStore::set( $post_id, '/after/', 301, true );
+		$this->turnOn();
+		// A new slug does not rebuild the map; the redirect then works by post ID.
+		wp_update_post( [ 'ID' => $post_id, 'post_name' => 'after' ] );
+		static::assertArrayNotHasKey( '/after/', RedirectMap::get()['exact'] );
+		DestinationValidator::run();
+		static::assertSame( 'loop', DestinationValidator::load()['/after/']['reason'] );
+	}
+
 	// ---------------------------------------------------------------- external requests
 
 	public function testAtMostThreeExternalRequestsPerRunOldestFirst(): void {
@@ -488,6 +499,27 @@ final class DestinationValidatorTest extends TestCase {
 		DestinationValidator::run();
 		static::assertSame( 'ok', $this->statusOf( '/' ) );
 		static::assertNull( $wpdb->get_var( "SELECT option_id FROM {$wpdb->options} WHERE option_name = 'pv_redirects_validation_lock'" ) );
+	}
+
+	public function testARunReleasesOnlyItsOwnLock(): void {
+		global $wpdb;
+		$newer_lock = time().':another-run';
+		add_filter( 'pre_http_request', static function ( mixed $answer ) use ( $wpdb, $newer_lock ): mixed {
+			$wpdb->update( $wpdb->options, [ 'option_value' => $newer_lock ], [ 'option_name' => 'pv_redirects_validation_lock' ] );
+
+			return $answer;
+		}, 11 );
+		$this->check( 'https://example.com/page' );
+		static::assertSame( $newer_lock, $wpdb->get_var( "SELECT option_value FROM {$wpdb->options} WHERE option_name = 'pv_redirects_validation_lock'" ) );
+	}
+
+	public function testTurningOffStopsCheckAllEvenWithoutADailyEvent(): void {
+		$this->check( '/' );
+		DestinationValidator::startCheckAll();
+		wp_clear_scheduled_hook( self::HOOK );
+		DestinationValidator::deactivate();
+		static::assertFalse( wp_next_scheduled( self::CHECK_ALL_HOOK ) );
+		static::assertFalse( DestinationValidator::isCheckAllRunning() );
 	}
 
 	public function testALongCheckAllGivesEachDestinationOneTurn(): void {

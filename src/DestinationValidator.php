@@ -20,6 +20,7 @@ use function switch_to_blog;
 use function time;
 use function update_option;
 use function wp_clear_scheduled_hook;
+use function wp_generate_uuid4;
 use function wp_next_scheduled;
 use function wp_schedule_event;
 use function wp_schedule_single_event;
@@ -90,7 +91,7 @@ final class DestinationValidator {
 
 		if ( $is_enabled && ! $is_scheduled ) {
 			wp_schedule_event( time(), 'daily', self::CRON_HOOK );
-		} elseif ( ! $is_enabled && $is_scheduled ) {
+		} elseif ( ! $is_enabled && ( $is_scheduled || wp_next_scheduled( self::CHECK_ALL_HOOK ) !== false ) ) {
 			wp_clear_scheduled_hook( self::CRON_HOOK );
 			wp_clear_scheduled_hook( self::CHECK_ALL_HOOK );
 			delete_option( self::CHECK_ALL_OPTION );
@@ -179,32 +180,52 @@ final class DestinationValidator {
 	}
 
 	private static function isLocked(): bool {
-		global $wpdb;
-
-		// Read past the object cache: another process may hold the lock.
-		$locked_at = $wpdb->get_var( $wpdb->prepare( "SELECT option_value FROM {$wpdb->options} WHERE option_name = %s", self::LOCK_OPTION ) ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery
-
-		return is_numeric( $locked_at ) && (int) $locked_at > time() - self::LOCK_SECONDS;
+		return self::isLiveLock( self::readLock() );
 	}
 
-	/** One run at a time: two would exceed the limits and overwrite each other's results. */
-	private static function acquireLock(): bool {
+	/** A lock is "<time>:<unique id>". */
+	private static function isLiveLock( ?string $lock ): bool {
+		return $lock !== null && (int) $lock > time() - self::LOCK_SECONDS;
+	}
+
+	/** Read past the object cache: another process may hold the lock. */
+	private static function readLock(): ?string {
 		global $wpdb;
 
-		if ( self::isLocked() ) {
-			return false;
+		return $wpdb->get_var( $wpdb->prepare( "SELECT option_value FROM {$wpdb->options} WHERE option_name = %s", self::LOCK_OPTION ) ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery
+	}
+
+	/**
+	 * One run at a time: two would exceed the limits and overwrite each other's results.
+	 *
+	 * @return string|null The lock to release; null when another run holds it.
+	 */
+	private static function acquireLock(): ?string {
+		global $wpdb;
+
+		$existing = self::readLock();
+
+		if ( self::isLiveLock( $existing ) ) {
+			return null;
 		}
 
-		self::releaseLock(); // Left behind by a run that died.
+		if ( $existing !== null ) {
+			self::releaseLock( $existing ); // Left behind by a run that died.
+		}
+
+		$lock = time().':'.wp_generate_uuid4();
 
 		// INSERT IGNORE lets only one process win, like WP_Upgrader::create_lock().
-		return (bool) $wpdb->query( $wpdb->prepare( "INSERT IGNORE INTO {$wpdb->options} ( option_name, option_value, autoload ) VALUES ( %s, %s, 'no' )", self::LOCK_OPTION, (string) time() ) ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery
+		$inserted = $wpdb->query( $wpdb->prepare( "INSERT IGNORE INTO {$wpdb->options} ( option_name, option_value, autoload ) VALUES ( %s, %s, 'no' )", self::LOCK_OPTION, $lock ) ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery
+
+		return $inserted === 1 ? $lock : null;
 	}
 
-	private static function releaseLock(): void {
+	/** Remove exactly this lock, never one that another process took in the meantime. */
+	private static function releaseLock( string $lock ): void {
 		global $wpdb;
 
-		$wpdb->delete( $wpdb->options, [ 'option_name' => self::LOCK_OPTION ] ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery
+		$wpdb->delete( $wpdb->options, [ 'option_name' => self::LOCK_OPTION, 'option_value' => $lock ] ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery
 	}
 
 	/**
@@ -215,14 +236,16 @@ final class DestinationValidator {
 	 * @return int|null How many destinations are left; null when another run is at work.
 	 */
 	private static function checkDue( int $requests_left, ?int $check_all_started_at ): ?int {
-		if ( ! self::acquireLock() ) {
+		$lock = self::acquireLock();
+
+		if ( $lock === null ) {
 			return null;
 		}
 
 		try {
 			return self::checkDueLocked( $requests_left, $check_all_started_at );
 		} finally {
-			self::releaseLock();
+			self::releaseLock( $lock );
 		}
 	}
 

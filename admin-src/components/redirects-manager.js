@@ -150,7 +150,7 @@ function SourceCell( { row } ) {
 	);
 }
 
-export default function RedirectsManager( { pushNotice } ) {
+export default function RedirectsManager( { pushNotice, settingsVersion } ) {
 	const [ activeSource, setActiveSource ] = useState( 'all' );
 	const [ rows, setRows ] = useState( [] );
 	const [ total, setTotal ] = useState( 0 );
@@ -171,6 +171,8 @@ export default function RedirectsManager( { pushNotice } ) {
 	const [ confirmingDeleteKey, setConfirmingDeleteKey ] = useState( '' );
 	const [ deletingKey, setDeletingKey ] = useState( '' );
 	const loadId = useRef( 0 );
+	const currentView = useRef();
+	currentView.current = { source: activeSource, page };
 
 	const load = useCallback( async ( targetSource, targetPage ) => {
 		const requestId = loadId.current + 1;
@@ -229,8 +231,8 @@ export default function RedirectsManager( { pushNotice } ) {
 	}, [] );
 
 	useEffect( () => {
-		load( 'all', 1 );
-	}, [ load ] );
+		load( currentView.current.source, currentView.current.page );
+	}, [ load, settingsVersion ] );
 
 	function handleTabSelect( tabName ) {
 		if ( tabName === activeSource ) {

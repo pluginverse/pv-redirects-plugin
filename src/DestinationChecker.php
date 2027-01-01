@@ -49,9 +49,6 @@ use function wp_sanitize_redirect;
  * (docs/decisions/0016). Called only from cron, never on the front-end read path.
  *
  * @phpstan-import-type Map from RedirectMap
- * @phpstan-import-type ExactRule from RedirectMap
- * @phpstan-import-type PostRule from RedirectMap
- * @phpstan-import-type WildcardRule from Matcher
  *
  * @phpstan-type Verdict array{status: 'ok'|'broken'|'unknown', reason: string, code?: int}
  * @phpstan-type Classified array{kind: 'settled', verdict: Verdict}|array{kind: 'local', url: string, path: string, query: string}|array{kind: 'external', url: string}
@@ -162,6 +159,15 @@ final class DestinationChecker {
 		}
 
 		$post_id = url_to_postid( $url );
+
+		// Rules also apply by post ID (RedirectHandler::templateRedirect()), whatever the address.
+		if ( isset( $map['posts'][$post_id] ) ) {
+			$next_url = Matcher::resolveDestination( $map['posts'][$post_id]['to'], [], home_url() );
+
+			return url_to_postid( $next_url ) === $post_id
+				? [ 'status' => 'broken', 'reason' => 'loop' ]
+				: [ 'status' => 'ok', 'reason' => 'redirect' ];
+		}
 
 		if ( $post_id > 0 ) {
 			return is_post_publicly_viewable( $post_id )
@@ -330,7 +336,7 @@ final class DestinationChecker {
 		$visited = [];
 
 		for ( $hop = 0; $hop < self::MAX_REDIRECT_HOPS; ++$hop ) {
-			$match = self::skipsRules( $url, $path, $query ) ? null : self::matchRule( $path, $query, $map );
+			$match = self::skipsRules( $url, $path, $query ) ? null : RedirectHandler::matchPath( $map, $path, $query );
 
 			if ( $match === null ) {
 				return $hop === 0 ? null : [ 'status' => 'ok', 'reason' => 'redirect' ];
@@ -356,26 +362,6 @@ final class DestinationChecker {
 		}
 
 		return [ 'status' => 'broken', 'reason' => 'loop' ];
-	}
-
-	/**
-	 * The rule a visitor would meet: by address, else by post ID as in
-	 * RedirectHandler::templateRedirect().
-	 *
-	 * @param  Map  $map
-	 *
-	 * @return array{rule: ExactRule|WildcardRule|PostRule, captures: array<string, string>}|null
-	 */
-	private static function matchRule( string $path, string $query, array $map ): ?array {
-		$match = RedirectHandler::matchPath( $map, $path, $query );
-
-		if ( $match !== null || preg_match( '#(?:^|&)(?:p|page_id|attachment_id)=(\d+)#', $query, $matches ) !== 1 ) {
-			return $match;
-		}
-
-		$rule = $map['posts'][(int) $matches[1]] ?? null;
-
-		return $rule === null ? null : [ 'rule' => $rule, 'captures' => [] ];
 	}
 
 	/** Addresses RedirectHandler leaves alone, so a chain of redirects ends there. */

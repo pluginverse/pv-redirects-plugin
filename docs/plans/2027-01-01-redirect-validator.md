@@ -165,6 +165,11 @@ changed: overlapping runs, IPv6 called broken, loops that ignored query strings 
 results lost while waiting for a request, `counts.broken` while off, an empty last page in the Broken
 tab, a long "Check all" repeating entries, a post redirecting to its own ID, and stale docs.
 
+CodeRabbit, 2027-01-01, confirmed three defects, all fixed: two runs could both take the lock, a
+"Check all" event survived when the daily event was missing, and saving settings closed an open form.
+Of its five unconfirmed questions, one was real and fixed (a renamed post redirecting to its new
+address); the code ruled out the rest (date format, chain optimization, map type, event arguments).
+
 ## Deferred
 
 - None.

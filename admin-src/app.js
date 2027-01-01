@@ -23,7 +23,7 @@ export default function App() {
 		] );
 	}, [] );
 
-	// What the table shows depends on the settings, so start it again.
+	// What the table shows depends on the settings, so it reloads after a save.
 	const handleSettingsSaved = useCallback(
 		() => setSettingsVersion( ( current ) => current + 1 ),
 		[]
@@ -47,8 +47,8 @@ export default function App() {
 				</Notice>
 			) ) }
 			<RedirectsManager
-				key={ settingsVersion }
 				pushNotice={ pushNotice }
+				settingsVersion={ settingsVersion }
 			/>
 			<SettingsPanel
 				pushNotice={ pushNotice }
